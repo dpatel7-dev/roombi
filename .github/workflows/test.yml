@@ -71,7 +71,8 @@ jobs:
         shell: powershell
         run: |
           Remove-Item Env:ROOMBI_QUIET; $env:ROOMBI_SHOWN = "$env:TEMP\shown.txt"; Set-Location "$env:USERPROFILE\.roombi\app"
-          node -e "require('./src/notify').notify('It is \u0027done\u0027', 'x & y'); setTimeout(()=>{}, 16000)"
+          node -e "require('./src/notify').notify('It is \u0027done\u0027', 'x & y'); const f = require('fs'), t = Date.now(); const i = setInterval(() => { if (f.existsSync(process.env.ROOMBI_SHOWN) || Date.now() - t > 90000) clearInterval(i); }, 500)"
+          Start-Sleep 1
           $t = Get-Content $env:ROOMBI_SHOWN; $t; if ($t -ne "It is 'done'") { throw 'No message was shown.' }
       - name: The start-with-Windows line works
         shell: powershell
