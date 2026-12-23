@@ -98,10 +98,10 @@ test('a wrong password is told apart from a robot that is busy', () => withRobot
 }));
 
 test('comes back by itself, even at a new address', () => withRobot({}, async (f) => {
-  const r = new Robot({ id: f.blid, password: f.password, ip: '127.0.0.9', port: 1 }, { search: async () => { r.cfg.port = f.port; return [{ blid: f.blid, ip: '127.0.0.1' }]; } });
+  const r = new Robot({ id: f.blid, password: f.password, ip: '127.0.0.1', port: 1 }, { search: async () => { r.cfg.port = f.port; return [{ blid: f.blid, ip: 'localhost' }]; } });
   r.start();
   try {
-    assert.ok(await r.until(() => r.online, 9000)); assert.equal(r.cfg.ip, '127.0.0.1');
+    assert.ok(await r.until(() => r.online, 9000)); assert.equal(r.cfg.ip, 'localhost');
     f.socket.destroy(); assert.ok(await r.until(() => !r.online, 2000)); assert.ok(await r.until(() => r.online, 6000));
   } finally { r.stop(); }
 }));

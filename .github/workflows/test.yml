@@ -13,15 +13,14 @@ jobs:
         node: [18, 24]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: "${{ matrix.node }}" }
       - run: npm test
 
   # The real thing: the one-line installs from the readme, on brand new computers.
   install-linux:
     if: github.ref == 'refs/heads/main'
-    needs: tests
     strategy:
       fail-fast: false
       matrix: { os: [ubuntu-latest, macos-latest] }
@@ -49,7 +48,6 @@ jobs:
 
   install-windows:
     if: github.ref == 'refs/heads/main'
-    needs: tests
     runs-on: windows-latest
     env: { ROOMBI_QUIET: "1" }
     steps:

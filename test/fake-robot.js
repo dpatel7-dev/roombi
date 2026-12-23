@@ -28,7 +28,7 @@ class FakeRobot {
   async start() {
     this.server = tls.createServer({ ...certificate(this.bits), ciphers: this.ciphers, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.2' }, (s) => this._meet(s));
     this.server.on('tlsClientError', () => {});
-    await new Promise((r) => this.server.listen(0, '127.0.0.1', r));
+    await new Promise((r) => this.server.listen(0, r)); // 'localhost' can mean either kind of address
     this.port = this.server.address().port;
     this.udp = dgram.createSocket('udp4');
     this.udp.on('message', (m, from) => { if (m.toString() === 'irobotmcs') this.udp.send(JSON.stringify({ ver: '3', hostname: `Roomba-${this.blid}`, robotname: 'Rosie', ip: '127.0.0.1', mac: '70:66:55:00:00:01', sw: '3.5.62', sku: this.sku, nc: 0, proto: 'mqtt', cap: { ota: 1, eco: 1, svcConf: 1 } }), from.port, from.address); });
