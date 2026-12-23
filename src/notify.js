@@ -3,8 +3,9 @@
 
 const { spawn, spawnSync } = require('child_process');
 
+// (not detached: PowerShell with no console at all quits without showing anything)
 function run(cmd, args, env) {
-  try { const c = spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true, env: { ...process.env, ...env } }); c.on('error', () => {}); c.unref(); return true; } catch { return false; }
+  try { const c = spawn(cmd, args, { stdio: 'ignore', windowsHide: true, env: { ...process.env, ...env } }); c.on('error', () => {}); c.unref(); return true; } catch { return false; }
 }
 
 // The words travel as environment variables, never as part of the script, so a
@@ -15,7 +16,8 @@ $n.Icon = [System.Drawing.SystemIcons]::Information
 $n.Visible = $true
 $n.ShowBalloonTip(8000, $env:ROOMBI_TITLE, $env:ROOMBI_TEXT, 'None')
 Start-Sleep -Seconds 9
-$n.Dispose()`;
+$n.Dispose()
+if ($env:ROOMBI_SHOWN) { Set-Content -Path $env:ROOMBI_SHOWN -Value $env:ROOMBI_TITLE }`;
 
 function notify(title, text) {
   if (process.env.ROOMBI_QUIET === '1') return false;

@@ -88,7 +88,7 @@ async function serve() {
   action('autostart', ({ on }) => { const done = on ? service.turnOn() : service.turnOff(); hub.extra.autostart = service.isOn(); if (!done) throw new Error('This computer wouldn\'t let roombi change that.'); }, true);
   action('quit', () => { setTimeout(end, 150); }, true);
   action('herePass', () => (store.get('signedOutHere', false) || !accounts.exists ? null : accounts.pass()), true);
-  action('update', () => { selfUpdate(); }, true);
+  action('update', () => { updateBehind(); }, true);
   const check = async () => {
     try { const j = await (await fetch(`${RAW}/package.json`, { signal: AbortSignal.timeout(10000) })).json(); const v = newer(j.version, VERSION) ? j.version : null; if (hub.extra.update !== v) { hub.extra.update = v; hub._changed('update'); } } catch { /* offline: look again tomorrow */ }
   };
@@ -105,16 +105,22 @@ async function serve() {
 const newer = (a, b) => { const x = String(a || '').split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 
 /** Run the installer again. It puts the new version in place and restarts the background part. */
-function selfUpdate(show = false) {
-  const env = { ...process.env, ROOMBI_NO_OPEN: '1' };
-  const log = show ? null : fs.openSync(path.join(home(), 'update.log'), 'w'); // if it goes wrong, this says why
-  const opts = { env, stdio: show ? 'inherit' : ['ignore', log, log], detached: !show, windowsHide: true, cwd: require('os').homedir() };
+function selfUpdate() {
+  const opts = { env: { ...process.env, ROOMBI_NO_OPEN: '1' }, stdio: 'inherit', windowsHide: true, cwd: require('os').homedir() };
   const child = process.platform === 'win32'
     ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `irm ${RAW}/install.ps1 | iex`], opts)
     : spawn('sh', ['-c', `curl -fsSL ${RAW}/install.sh | sh`], opts);
-  child.on('error', () => {});
-  if (!show) { child.unref(); fs.closeSync(log); }
-  return new Promise((r) => child.on('exit', r));
+  return new Promise((r) => { child.on('error', (e) => { say(red(e.message)); r(1); }); child.on('exit', r); });
+}
+/**
+ * The same, from the app: a separate roombi does it, because the background part has to stop
+ * halfway through. (PowerShell can't be that separate program: with no console at all it quits
+ * without a word.) What happened ends up in ~/.roombi/update.log.
+ */
+function updateBehind() {
+  const log = fs.openSync(path.join(home(), 'update.log'), 'w');
+  const c = spawn(process.execPath, [require('./service').ENTRY, 'update'], { detached: true, windowsHide: true, stdio: ['ignore', log, log], cwd: require('os').homedir() });
+  c.on('error', () => {}); c.unref(); fs.closeSync(log);
 }
 
 async function open() {
@@ -206,7 +212,7 @@ async function main(argv) {
     case 'restart': await quit(); await ensure(); say('Restarted.'); return undefined;
     case 'quit': await quit(); say('The background part is off. Timetables won\'t run until you open roombi again.'); return undefined;
     case 'icon': say(require('./service').addIcon() ? 'roombi is with your other apps now.' : 'Couldn\'t add an icon here.'); return undefined;
-    case 'update': return selfUpdate(true);
+    case 'update': process.exitCode = (await selfUpdate()) || 0; return undefined;
     case 'uninstall': {
       if (process.stdin.isTTY && !rest.includes('--yes')) {
         const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
@@ -217,7 +223,9 @@ async function main(argv) {
       let launcher = ''; try { launcher = fs.readFileSync(path.join(home(), 'launcher'), 'utf8').trim(); } catch { /* not installed with the installer */ }
       if (launcher && path.basename(launcher) === 'roombi') fs.rmSync(launcher, { force: true });
       if (process.platform === 'win32') {
-        spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', "Start-Sleep 2; $b = Join-Path $env:ROOMBI_DIR 'bin'; $p = [Environment]::GetEnvironmentVariable('Path','User'); [Environment]::SetEnvironmentVariable('Path', (($p.Split(';') | Where-Object { $_ -and $_ -ne $b }) -join ';'), 'User'); Remove-Item -Recurse -Force $env:ROOMBI_DIR"], { env: { ...process.env, ROOMBI_DIR: home() }, detached: true, stdio: 'ignore', windowsHide: true, cwd: require('os').tmpdir() }).unref();
+// the folder may hold the very Node.js that's running this, so something else has to finish the job
+        const ps = "Start-Sleep 3; $b = Join-Path $env:ROOMBI_DIR 'bin'; $p = [Environment]::GetEnvironmentVariable('Path','User'); [Environment]::SetEnvironmentVariable('Path', (($p.Split(';') | Where-Object { $_ -and $_ -ne $b }) -join ';'), 'User'); for ($i = 0; ($i -lt 10) -and (Test-Path $env:ROOMBI_DIR); $i++) { Remove-Item -Recurse -Force $env:ROOMBI_DIR -ErrorAction SilentlyContinue; Start-Sleep 1 }";
+        require('child_process').spawnSync('cmd.exe', ['/d', '/c', `start "" /b powershell.exe -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(ps, 'utf16le').toString('base64')}`], { env: { ...process.env, ROOMBI_DIR: home() }, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true, cwd: require('os').tmpdir() });
       } else fs.rmSync(home(), { recursive: true, force: true });
       say('roombi is gone. Your Roomba still works with its own buttons and iRobot\'s app.'); return undefined;
     }

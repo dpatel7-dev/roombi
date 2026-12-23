@@ -67,6 +67,12 @@ jobs:
           reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v roombi; if ($LASTEXITCODE) { throw 'It does not start with Windows.' }
           foreach ($d in 'Programs','Desktop') { if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath($d)) 'roombi.lnk'))) { throw "No icon in $d." } }
           $w = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--app=http://127.0.0.1*' }; if (-not $w) { Write-Host 'No app window was found (it may have opened as a tab).' } else { Write-Host 'The app window opened.' }
+      - name: Messages in the corner work
+        shell: powershell
+        run: |
+          Remove-Item Env:ROOMBI_QUIET; $env:ROOMBI_SHOWN = "$env:TEMP\shown.txt"; Set-Location "$env:USERPROFILE\.roombi\app"
+          node -e "require('./src/notify').notify('It is \u0027done\u0027', 'x & y'); setTimeout(()=>{}, 16000)"
+          $t = Get-Content $env:ROOMBI_SHOWN; $t; if ($t -ne "It is 'done'") { throw 'No message was shown.' }
       - name: The start-with-Windows line works
         shell: powershell
         run: |
@@ -86,7 +92,7 @@ jobs:
       - name: Uninstall, then install again without Node.js, from PowerShell
         shell: powershell
         run: |
-          & "$env:USERPROFILE\.roombi\bin\roombi.cmd" uninstall --yes; Start-Sleep 6
+          & "$env:USERPROFILE\.roombi\bin\roombi.cmd" uninstall --yes; Start-Sleep 12
           if (Test-Path "$env:USERPROFILE\.roombi") { throw 'It left things behind.' }
           $env:Path = ($env:Path.Split(';') | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'node.exe')) }) -join ';'
           curl.exe -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "[Console]::In.ReadToEnd() | iex"
