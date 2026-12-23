@@ -69,7 +69,8 @@ install_node() {
   fi
 
   mkdir -p "$TMP/node"
-  tar -xzf "$TMP/node.tar.gz" -C "$TMP/node" --strip-components=1 || fail "couldn't unpack Node.js."
+  # roombi needs one file out of the thousands in there
+  tar -xzf "$TMP/node.tar.gz" -C "$TMP/node" --strip-components=1 "${file%.tar.gz}/bin/node" "${file%.tar.gz}/LICENSE" || fail "couldn't unpack Node.js."
   node_ok "$TMP/node/bin/node" || fail "the downloaded Node.js doesn't run on this machine."
   mkdir -p "$ROOT"
   rm -rf "$ROOT/node"

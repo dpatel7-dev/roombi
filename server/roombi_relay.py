@@ -358,8 +358,9 @@ def main(argv):
     class Quiet(WSGIRequestHandler):
         def log_message(self, *args):
             pass
+    server = make_server(a.host, a.port, application, server_class=Threaded, handler_class=Quiet)
     print('roombi relay at http://%s:%d' % (a.host, a.port), flush=True)
-    make_server(a.host, a.port, application, server_class=Threaded, handler_class=Quiet).serve_forever()
+    server.serve_forever()
 
 
 if __name__ == '__main__':

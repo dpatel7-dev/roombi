@@ -42,6 +42,16 @@
     }
   }
 
+  # curl.exe comes with Windows 10 and is quicker than PowerShell's own downloader
+  function Get-File([string]$Uri, [string]$OutFile) {
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+      & curl.exe -fsSL --retry 2 -o $OutFile $Uri
+      if ($LASTEXITCODE -eq 0) { return }
+    }
+    Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile
+  }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+
   Write-Host ''
   Write-Host "  Installing roombi from github.com/$repo"
   Write-Host ''
@@ -54,12 +64,12 @@
     Say 'Downloading roombi'
     $zip = Join-Path $tmp 'app.zip'
     try {
-      Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$repo/archive/refs/heads/$branch.zip" -OutFile $zip
+      Get-File "https://github.com/$repo/archive/refs/heads/$branch.zip" $zip
     } catch {
       throw "Couldn't download roombi from github.com/$repo. Is the repository public, and is your internet working?"
     }
     $unpacked = Join-Path $tmp 'unpacked'
-    Expand-Archive -Path $zip -DestinationPath $unpacked -Force
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpacked)
     $src = Get-ChildItem -Path $unpacked -Directory | Select-Object -First 1
     if (-not $src -or -not (Test-Path (Join-Path $src.FullName 'bin\roombi.js'))) {
       throw "The download doesn't look like roombi."
@@ -83,18 +93,24 @@
       $want = $m.Groups[1].Value
       $file = $m.Groups[2].Value
       $nodeZip = Join-Path $tmp 'node.zip'
-      Invoke-WebRequest -UseBasicParsing -Uri "$nodeDist/$file" -OutFile $nodeZip
+      Get-File "$nodeDist/$file" $nodeZip
       $got = (Get-FileHash -Path $nodeZip -Algorithm SHA256).Hash.ToLower()
       if ($got -ne $want) { throw 'The Node.js download was damaged (checksum mismatch). Please try again.' }
-      $nodeUnpacked = Join-Path $tmp 'node'
-      Expand-Archive -Path $nodeZip -DestinationPath $nodeUnpacked -Force
-      $nodeSrc = Get-ChildItem -Path $nodeUnpacked -Directory | Select-Object -First 1
-      if (-not $nodeSrc -or -not (Test-Node (Join-Path $nodeSrc.FullName 'node.exe'))) {
+      # roombi needs one file out of the thousands in there
+      $nodeNew = Join-Path $tmp 'node'
+      New-Item -ItemType Directory -Path $nodeNew -Force | Out-Null
+      $z = [IO.Compression.ZipFile]::OpenRead($nodeZip)
+      try {
+        foreach ($e in $z.Entries) {
+          if ($e.FullName -match '^[^/]+/(node\.exe|LICENSE)$') { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $nodeNew $e.Name), $true) }
+        }
+      } finally { $z.Dispose() }
+      if (-not (Test-Node (Join-Path $nodeNew 'node.exe'))) {
         throw "The downloaded Node.js doesn't run on this machine."
       }
       New-Item -ItemType Directory -Path $root -Force | Out-Null
       if (Test-Path $nodeDir) { Remove-Item -Recurse -Force $nodeDir }
-      Move-Item -Path $nodeSrc.FullName -Destination $nodeDir
+      Move-Item -Path $nodeNew -Destination $nodeDir
     }
 
     # 3. Put everything in place ------------------------------------------------
