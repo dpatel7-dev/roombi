@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#dfe5f2">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="roombi">
+<title>roombi</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="roombi.webmanifest">
+<link rel="stylesheet" href="roombi.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<div class="scene" id="scene"><canvas id="stage" aria-label="A 3D picture of your Roomba and what it is doing"></canvas></div>
+<div id="app"><p class="starting">Opening roombi...</p></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<noscript>roombi needs JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

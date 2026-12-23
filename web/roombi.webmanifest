@@ -1,0 +1,2 @@
+{ "name": "roombi", "short_name": "roombi", "description": "Your Roomba, from your phone or computer.", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#dfe5f2", "theme_color": "#dfe5f2",
+  "icons": [{ "src": "icon-180.png", "sizes": "180x180", "type": "image/png" }, { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }] }

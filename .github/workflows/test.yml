@@ -1,0 +1,95 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [18, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ matrix.node }}" }
+      - run: npm test
+
+  # The real thing: the one-line installs from the readme, on brand new computers.
+  install-linux:
+    if: github.ref == 'refs/heads/main'
+    needs: tests
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    env: { ROOMBI_QUIET: "1", APP_NO_WINDOW: "1" }
+    steps:
+      - name: Install with curl
+        run: curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh
+      - name: Try it
+        run: |
+          roombi() { "$(cat ~/.roombi/launcher)" "$@"; }
+          roombi --version; roombi status
+          key=$(tr -d '"' < ~/.roombi/key.json)
+          curl -fsS -H "x-roombi-key: $key" -H 'content-type: application/json' -d '{"do":"pretend"}' http://127.0.0.1:7675/api/do
+          sleep 2; roombi clean; sleep 2; roombi status | tee /tmp/s; grep -q Cleaning /tmp/s
+          roombi run quick || true; roombi home; roombi doctor || true
+          roombi update; roombi status
+      - name: Without Node.js, it brings its own
+        if: runner.os == 'Linux'
+        run: |
+          "$(cat ~/.roombi/launcher)" uninstall --yes; test ! -e ~/.roombi
+          sudo apt-get remove -y nodejs >/dev/null 2>&1 || true
+          clean=$(echo "$PATH" | tr ':' '\n' | while read -r d; do [ -x "$d/node" ] || echo "$d"; done | paste -sd:)
+          PATH="$clean" sh -c 'curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh && test -x ~/.roombi/node/bin/node && $(cat ~/.roombi/launcher) status'
+
+  install-windows:
+    if: github.ref == 'refs/heads/main'
+    needs: tests
+    runs-on: windows-latest
+    env: { ROOMBI_QUIET: "1" }
+    steps:
+      - name: Install with curl, from Command Prompt
+        shell: cmd
+        run: curl.exe -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "[Console]::In.ReadToEnd() | iex"
+      - name: Try it
+        shell: powershell
+        run: |
+          $r = "$env:USERPROFILE\.roombi\bin\roombi.cmd"
+          & $r --version; & $r status
+          $key = (Get-Content "$env:USERPROFILE\.roombi\key.json").Trim('"')
+          Invoke-RestMethod -Method Post -Uri http://127.0.0.1:7675/api/do -Headers @{ 'x-roombi-key' = $key } -ContentType 'application/json' -Body '{"do":"pretend"}'
+          Start-Sleep 2; & $r clean; Start-Sleep 2
+          $s = & $r status | Out-String; $s; if ($s -notmatch 'Cleaning') { throw 'It did not start.' }
+          & $r home; & $r doctor
+          reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v roombi; if ($LASTEXITCODE) { throw 'It does not start with Windows.' }
+          foreach ($d in 'Programs','Desktop') { if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath($d)) 'roombi.lnk'))) { throw "No icon in $d." } }
+          $w = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--app=http://127.0.0.1*' }; if (-not $w) { Write-Host 'No app window was found (it may have opened as a tab).' } else { Write-Host 'The app window opened.' }
+      - name: The start-with-Windows line works
+        shell: powershell
+        run: |
+          $r = "$env:USERPROFILE\.roombi\bin\roombi.cmd"; & $r quit; Start-Sleep 2
+          $line = (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).roombi; $line
+          cmd /c "start `"`" $line"; Start-Sleep 6
+          (Invoke-RestMethod http://127.0.0.1:7675/api/hello) | Out-String
+      - name: Update from inside the app
+        shell: powershell
+        run: |
+          $before = (Get-Item "$env:USERPROFILE\.roombi\app").CreationTimeUtc
+          $key = (Get-Content "$env:USERPROFILE\.roombi\key.json").Trim('"')
+          Invoke-RestMethod -Method Post -Uri http://127.0.0.1:7675/api/do -Headers @{ 'x-roombi-key' = $key } -ContentType 'application/json' -Body '{"do":"update"}'
+          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 2; $now = (Get-Item "$env:USERPROFILE\.roombi\app" -ErrorAction SilentlyContinue).CreationTimeUtc; if ($now -and $now -ne $before) { try { Invoke-RestMethod http://127.0.0.1:7675/api/hello | Out-String; exit 0 } catch { } } }
+          throw 'The update did not come back.'
+      - name: Uninstall, then install again without Node.js, from PowerShell
+        shell: powershell
+        run: |
+          & "$env:USERPROFILE\.roombi\bin\roombi.cmd" uninstall --yes; Start-Sleep 6
+          if (Test-Path "$env:USERPROFILE\.roombi") { throw 'It left things behind.' }
+          $env:Path = ($env:Path.Split(';') | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'node.exe')) }) -join ';'
+          curl.exe -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "[Console]::In.ReadToEnd() | iex"
+          if (-not (Test-Path "$env:USERPROFILE\.roombi\node\node.exe")) { throw 'It did not bring its own Node.js.' }
+          & "$env:USERPROFILE\.roombi\bin\roombi.cmd" status
