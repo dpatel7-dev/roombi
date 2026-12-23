@@ -77,10 +77,11 @@ jobs:
       - name: Update from inside the app
         shell: powershell
         run: |
-          $before = (Get-Item "$env:USERPROFILE\.roombi\app").CreationTimeUtc
+          $mark = "$env:USERPROFILE\.roombi\app\old-one.txt"; Set-Content $mark 'x'
           $key = (Get-Content "$env:USERPROFILE\.roombi\key.json").Trim('"')
           Invoke-RestMethod -Method Post -Uri http://127.0.0.1:7675/api/do -Headers @{ 'x-roombi-key' = $key } -ContentType 'application/json' -Body '{"do":"update"}'
-          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 2; $now = (Get-Item "$env:USERPROFILE\.roombi\app" -ErrorAction SilentlyContinue).CreationTimeUtc; if ($now -and $now -ne $before) { try { Invoke-RestMethod http://127.0.0.1:7675/api/hello | Out-String; exit 0 } catch { } } }
+          for ($i = 0; $i -lt 45; $i++) { Start-Sleep 2; if (-not (Test-Path $mark)) { try { Invoke-RestMethod http://127.0.0.1:7675/api/hello | Out-String; Get-Content "$env:USERPROFILE\.roombi\update.log"; exit 0 } catch { } } }
+          Get-Content "$env:USERPROFILE\.roombi\update.log", "$env:USERPROFILE\.roombi\roombi.log"
           throw 'The update did not come back.'
       - name: Uninstall, then install again without Node.js, from PowerShell
         shell: powershell

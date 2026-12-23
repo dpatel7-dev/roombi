@@ -107,12 +107,13 @@ const newer = (a, b) => { const x = String(a || '').split('.').map(Number), y = 
 /** Run the installer again. It puts the new version in place and restarts the background part. */
 function selfUpdate(show = false) {
   const env = { ...process.env, ROOMBI_NO_OPEN: '1' };
-  const opts = { env, stdio: show ? 'inherit' : 'ignore', detached: !show, windowsHide: true, cwd: home() };
+  const log = show ? null : fs.openSync(path.join(home(), 'update.log'), 'w'); // if it goes wrong, this says why
+  const opts = { env, stdio: show ? 'inherit' : ['ignore', log, log], detached: !show, windowsHide: true, cwd: require('os').homedir() };
   const child = process.platform === 'win32'
     ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `irm ${RAW}/install.ps1 | iex`], opts)
     : spawn('sh', ['-c', `curl -fsSL ${RAW}/install.sh | sh`], opts);
   child.on('error', () => {});
-  if (!show) child.unref();
+  if (!show) { child.unref(); fs.closeSync(log); }
   return new Promise((r) => child.on('exit', r));
 }
 
