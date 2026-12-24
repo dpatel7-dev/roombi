@@ -113,7 +113,7 @@ test('set up a robot from nothing, clean, and find it in the history', async () 
   try {
     await app(async ({ call, hub, store, dir }) => {
       const { cookie } = await call('/api/signup', signUp('pw')), act = async (d, w) => { const r = await call('/api/do', { do: d, with: w }, { cookie }); assert.equal(r.status, 200, `${d}: ${JSON.stringify(r.body)}`); return r.body.result; };
-      const { find } = require('../src/find'); hub._find = (o) => find({ ...o, ip: '127.0.0.1', port: f.udpPort });
+      const { find } = require('../src/find'); hub._find = (o) => find({ ...o, ip: '127.0.0.1', listen: 0, port: f.udpPort });
       const [hit] = await act('find'); assert.equal(hit.model.name, 'Roomba 675');
       await act('pair', { blid: hit.blid }); await wait(60); assert.equal(hub.snapshot().setup.pairing.state, 'waiting');
       f.pairing = true; assert.ok(await soon(() => hub.snapshot().setup.pairing.state === 'done', 8000)); f.pairing = false;

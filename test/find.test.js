@@ -10,20 +10,20 @@ const { sort } = require('../src/place');
 const near = [{ name: 'Test Wi-Fi', ip: '127.0.0.1', mask: '255.255.255.248', broadcast: '127.0.0.99', first: 0x7f000000, count: 8, kind: 'home', self: true }];
 async function withRobot(opts, fn) { const f = await new FakeRobot(opts).start(); try { await fn(f); } finally { f.stop(); } }
 
-test('goes door to door when nobody answers the shout', () => withRobot({}, async (f) => {
+test('goes door to door when nobody answers the shout', () => withRobot({ quiet: true }, async (f) => {
   const steps = []; let report;
-  const got = await find({ deep: 'auto', timeout: 300, port: f.udpPort, door: f.port, nets: near, onStep: (s) => steps.push(s), onReport: (r) => { report = r; } });
+  const got = await find({ deep: 'auto', listen: 0, timeout: 300, port: f.udpPort, door: f.port, nets: near, onStep: (s) => { steps.push(s); if (s === 'doors') f.quiet = false; }, onReport: (r) => { report = r; } });
   assert.equal(got.length, 1); assert.equal(got[0].name, 'Rosie'); assert.deepEqual(steps, ['shout', 'doors']); assert.equal(report, undefined);
-  assert.equal((await find({ timeout: 200, port: f.udpPort, nets: near })).length, 0, 'the quick look stays quick');
+  f.quiet = true; const t = Date.now(); assert.equal((await find({ timeout: 200, listen: 0, port: f.udpPort, nets: near })).length, 0); assert.ok(Date.now() - t < 1500, 'the quick look stays quick');
 }));
 test('spots a Roomba that won\'t say its name, by its front door', () => withRobot({ quiet: true }, async (f) => {
-  let report; const got = await find({ deep: 'auto', timeout: 100, port: f.udpPort, door: f.port, nets: near, onReport: (r) => { report = r; } });
+  let report; const got = await find({ deep: 'auto', listen: 0, timeout: 100, port: f.udpPort, door: f.port, nets: near, onReport: (r) => { report = r; } });
   assert.equal(got.length, 0); assert.ok(report.suspects.some((s) => s.ip === '127.0.0.1')); assert.equal(why(report), 'suspect'); assert.equal(report.networks[0].asked, 6);
 }));
 test('reads its name off the certificate if it has to', () => withRobot({ quiet: true, cn: 'Roomba-3167C41091720660' }, async (f) => {
-  const got = await find({ deep: 'auto', timeout: 100, port: f.udpPort, door: f.port, nets: near }); assert.ok(got.some((r) => r.blid === '3167C41091720660' && r.ip === '127.0.0.1'));
+  const got = await find({ deep: 'auto', listen: 0, timeout: 100, port: f.udpPort, door: f.port, nets: near }); assert.ok(got.some((r) => r.blid === '3167C41091720660' && r.ip === '127.0.0.1'));
 }));
-test('nobody home: finishes, and says so', async () => { let report; const t = Date.now(); assert.deepEqual(await find({ deep: 'auto', timeout: 100, port: 9, door: 9, nets: near, onReport: (r) => { report = r; } }), []); assert.ok(report); assert.ok(Date.now() - t < 15000); });
+test('nobody home: finishes, and says so', async () => { let report; const t = Date.now(); assert.deepEqual(await find({ deep: 'auto', listen: 0, timeout: 100, port: 9, door: 9, nets: near, onReport: (r) => { report = r; } }), []); assert.ok(report); assert.ok(Date.now() - t < 15000); });
 
 test('says the likeliest reason', () => {
   const home = { networks: [{ kind: 'home' }], others: 9, suspects: [] };

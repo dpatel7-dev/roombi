@@ -20,7 +20,7 @@ test('packets survive being cut into any pieces', () => {
 });
 
 test('finds a robot by asking its address', () => withRobot({}, async (f) => {
-  const [r] = await find({ ip: '127.0.0.1', port: f.udpPort, timeout: 1500 });
+  const [r] = await find({ ip: '127.0.0.1', listen: 0, port: f.udpPort, timeout: 1500 });
   assert.equal(r.blid, f.blid); assert.equal(r.name, 'Rosie'); assert.equal(r.sku, 'R675020');
 }));
 

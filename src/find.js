@@ -90,7 +90,7 @@ async function guessName(ip, port) {
  *   onStep('shout' | 'doors' | 'look')
  *   onReport({ networks: [{ name, ip, kind, asked }], others, suspects: [{ ip, mac }] }) after going door to door
  */
-async function find({ timeout = 4000, ip = null, deep = false, only = null, onFound = () => {}, onStep = () => {}, onReport = () => {}, port = PORT, door = DOOR, nets = networks() } = {}) {
+async function find({ timeout = 4000, ip = null, deep = false, only = null, onFound = () => {}, onStep = () => {}, onReport = () => {}, port = PORT, listen = PORT, door = DOOR, nets = networks() } = {}) {
   const seen = new Map(), socks = [];
   let done; const enough = new Promise((r) => { done = r; });
   const hear = (msg, from) => {
@@ -108,7 +108,7 @@ async function find({ timeout = 4000, ip = null, deep = false, only = null, onFo
     s.on('error', () => { try { s.close(); } catch { /* closed */ } resolve(null); });
     s.bind(p, address, () => { try { s.setBroadcast(true); } catch { /* fine */ } s.net = address; socks.push(s); resolve(s); });
   });
-  await Promise.all([ear(undefined, PORT), ear(undefined, 0), ...(ip ? [] : nets.slice(0, 6).map((n) => ear(n.ip, 0)))]);
+  await Promise.all([ear(undefined, listen), ear(undefined, 0), ...(ip ? [] : nets.slice(0, 6).map((n) => ear(n.ip, 0)))]);
   const say = (to, from) => { for (const s of socks) { if (from && s.net && s.net !== from) continue; try { s.send(HELLO, 0, HELLO.length, port, to, () => {}); } catch { /* that network is down */ } } };
   const shout = () => { if (ip) return say(ip); say('255.255.255.255'); for (const n of nets) say(n.broadcast, n.ip); return undefined; };
 
