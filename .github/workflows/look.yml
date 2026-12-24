@@ -1,0 +1,49 @@
+name: look
+on: { push: { branches: [windows-look] } }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-2022] } }
+    runs-on: ${{ matrix.os }}
+    env: { ROOMBI_QUIET: "1", APP_NO_WINDOW: "1" }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the way a person does
+        shell: cmd
+        run: curl.exe -fsSL https://raw.githubusercontent.com/dpatel7-dev/roombi/main/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "[Console]::In.ReadToEnd() | iex"
+      - name: Which kinds of shortcut does the Start menu list?
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $p = [Environment]::GetFolderPath('Programs'); $s = New-Object -ComObject WScript.Shell
+          $node = (Get-Command node).Source; $r = "$env:USERPROFILE\.roombi"
+          function L($n, $t, $a) { $l = $s.CreateShortcut("$p\$n.lnk"); $l.TargetPath = $t; $l.Arguments = $a; $l.IconLocation = "$r\app\web\roombi.ico"; $l.WindowStyle = 7; $l.Save() }
+          L 'zz-conhost' "$env:SystemRoot\System32\conhost.exe" "--headless `"$node`" `"$r\app\bin\roombi.js`" open"
+          L 'zz-cmdfile' "$r\bin\roombi.cmd" 'open'
+          L 'zz-node' $node "`"$r\app\bin\roombi.js`" open"
+          L 'zz-wscript' "$env:SystemRoot\System32\wscript.exe" "`"$r\x.vbs`""
+          Set-Content "$p\zz-url.url" "[InternetShortcut]`r`nURL=http://127.0.0.1:7675/`r`nIconFile=$r\app\web\roombi.ico`r`nIconIndex=0" -Encoding ASCII
+          Get-ChildItem $p -Filter *.lnk | Select-Object Name, Length | Format-Table | Out-String
+          Get-Process explorer, StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Select-Object Name, Id | Out-String
+          for ($i = 0; $i -lt 6; $i++) { Start-Sleep 10; $a = Get-StartApps | Where-Object { $_.Name -match 'roombi|zz-' }; "after $($i*10+10)s:"; $a | Format-Table -AutoSize | Out-String -Width 220 }
+          'everything:'; (Get-StartApps).Count
+      - name: Would Defender object?
+        shell: powershell
+        continue-on-error: true
+        run: |
+          Get-MpComputerStatus | Select-Object AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureLastUpdated | Out-String
+          Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction SilentlyContinue
+          Set-MpPreference -ExclusionPath @() -ErrorAction SilentlyContinue; (Get-MpPreference).ExclusionPath
+          $p = [Environment]::GetFolderPath('Programs')
+          foreach ($e in (Get-MpPreference).ExclusionPath) { Remove-MpPreference -ExclusionPath $e }
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -SignatureUpdate
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $p -DisableRemediation
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File "$env:USERPROFILE\.roombi" -DisableRemediation
+          Get-MpThreatDetection | Out-String
+          Get-ChildItem $p -Filter *.lnk | Select-Object Name
+      - name: Does knocking on a closed door break the search?
+        shell: powershell
+        run: |
+          node -e "const d=require('dgram').createSocket('udp4');d.on('error',e=>console.log('ERROR EVENT',e.code,e.syscall));d.on('message',()=>{});d.bind(0,()=>{d.send('x',5999,'127.0.0.1',e=>console.log('sent',e&&e.code));setTimeout(()=>{d.send('x',5999,'127.0.0.1',e=>console.log('sent again',e&&e.code))},500);setTimeout(()=>{console.log('node',process.versions.node,'uv',process.versions.uv);d.close()},1500)})"
+          ipconfig | Out-String
+          node -e "console.log(require('./src/find').networks())"
