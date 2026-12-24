@@ -28,7 +28,7 @@ jobs:
     env: { ROOMBI_QUIET: "1", APP_NO_WINDOW: "1" }
     steps:
       - name: Install with curl
-        run: curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh
+        run: curl -fsSL --retry 8 https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh
       - name: Try it
         run: |
           roombi() { "$(cat ~/.roombi/launcher)" "$@"; }
@@ -44,7 +44,7 @@ jobs:
           "$(cat ~/.roombi/launcher)" uninstall --yes; test ! -e ~/.roombi
           sudo apt-get remove -y nodejs >/dev/null 2>&1 || true
           clean=$(echo "$PATH" | tr ':' '\n' | while read -r d; do [ -x "$d/node" ] || echo "$d"; done | paste -sd:)
-          PATH="$clean" sh -c 'curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh && test -x ~/.roombi/node/bin/node && $(cat ~/.roombi/launcher) status'
+          PATH="$clean" sh -c 'curl -fsSL --retry 8 https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh && test -x ~/.roombi/node/bin/node && $(cat ~/.roombi/launcher) status'
 
   install-windows:
     if: github.ref == 'refs/heads/main'
@@ -53,7 +53,7 @@ jobs:
     steps:
       - name: Install with curl, from Command Prompt
         shell: cmd
-        run: curl.exe -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "[Console]::In.ReadToEnd() | iex"
+        run: curl.exe -fsSL --retry 8 https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "[Console]::In.ReadToEnd() | iex"
       - name: Try it
         shell: powershell
         run: |
@@ -102,7 +102,7 @@ jobs:
           & "$env:USERPROFILE\.roombi\bin\roombi.cmd" uninstall --yes; Start-Sleep 12
           if (Test-Path "$env:USERPROFILE\.roombi") { throw 'It left things behind.' }
           $env:Path = ($env:Path.Split(';') | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'node.exe')) }) -join ';'
-          curl.exe -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "[Console]::In.ReadToEnd() | iex"
+          curl.exe -fsSL --retry 8 https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "[Console]::In.ReadToEnd() | iex"
           if (-not (Test-Path "$env:USERPROFILE\.roombi\node\node.exe")) { throw 'It did not bring its own Node.js.' }
           & "$env:USERPROFILE\.roombi\bin\roombi.cmd" status
 
@@ -115,7 +115,7 @@ jobs:
       - name: In Git Bash
         shell: bash
         run: |
-          curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh
+          curl -fsSL --retry 8 https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh
           "$USERPROFILE/.roombi/bin/roombi.cmd" status; "$USERPROFILE/.roombi/bin/roombi.cmd" uninstall --yes; sleep 12; test ! -e "$USERPROFILE/.roombi"
       - name: In Linux inside Windows (WSL)
         shell: powershell
@@ -123,6 +123,8 @@ jobs:
           wsl --update --web-download 2>&1 | Out-Null; wsl --set-default-version 1 | Out-Null
           wsl --install -d Ubuntu-24.04 --web-download --no-launch 2>&1 | Out-String
           if (Get-Command ubuntu2404.exe -ErrorAction SilentlyContinue) { ubuntu2404.exe install --root }
-          wsl -d Ubuntu-24.04 -u root -- sh -c "cat /proc/version; command -v curl || (apt-get update -qq && apt-get install -y -qq curl) >/dev/null 2>&1; curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh"
-          if (-not (Test-Path "$env:USERPROFILE\.roombi\bin\roombi.cmd")) { throw 'The Windows version was not installed.' }
+          wsl -d Ubuntu-24.04 -u root -- sh -c "cat /proc/version; command -v curl || (apt-get update -qq && apt-get install -y -qq curl) >/dev/null 2>&1; curl -fsSL --retry 8 https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | sh"
+          $code = $LASTEXITCODE; Get-Content "$env:USERPROFILE\.roombi\roombi.log" -ErrorAction SilentlyContinue
+          if ($code) { throw "The installer said it failed ($code)." }
+          (Invoke-RestMethod http://127.0.0.1:7675/api/hello) | Out-String
           & "$env:USERPROFILE\.roombi\bin\roombi.cmd" status

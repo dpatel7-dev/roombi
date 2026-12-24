@@ -116,7 +116,14 @@ windows_instead() {
   ps=$(command -v powershell.exe 2>/dev/null || true)
   [ -n "$ps" ] || ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
   step "Installing the Windows version instead"
-  if [ -x "$ps" ] && (cd /mnt/c 2>/dev/null || cd /; "$ps" -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/$REPO/$BRANCH/install.ps1 | iex" </dev/null); then
+  # In a window of its own: programs started straight from here get broken output on Windows.
+  # (WaitForExit and not -Wait: that one would also wait for roombi itself, forever.)
+  run="\$p = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-Command','irm https://raw.githubusercontent.com/$REPO/${ROOMBI_REF:-$BRANCH}/install.ps1 | iex; if (-not (Test-Path (Join-Path \$env:USERPROFILE .roombi\installed))) { Start-Sleep 20; exit 1 }'; \$null = \$p.Handle; \$p.WaitForExit(); exit \$p.ExitCode"
+  say "${D}A blue or black window opens. Wait until it closes by itself.${N}"
+  if [ -x "$ps" ] && (cd /mnt/c 2>/dev/null || cd /; "$ps" -NoProfile -ExecutionPolicy Bypass -Command "$run" </dev/null); then
+    printf '\n%s\n' "  ${G}Done.${N} roombi is in Windows now."
+    say "To open it next time: press the Windows key, type ${B}roombi${N}, press Enter."
+    printf '\n'
     return 0
   fi
   fail "couldn't reach Windows from in here. Press the Windows key, type cmd, press Enter, and paste:

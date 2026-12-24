@@ -11,6 +11,8 @@ if (major < 18) {
 }
 
 require('../src/cli').main(process.argv.slice(2)).catch(function (e) {
-  console.error('\n  ' + ((e && e.message) || e) + '\n');
+  // (some places give programs a broken place to write errors to: that shouldn't hide what went wrong)
+  var text = '\n  ' + ((e && e.message) || e) + '\n';
+  try { console.error(text); } catch (x) { try { console.log(text); } catch (y) { /* nowhere to say it */ } }
   process.exit(1);
 });
