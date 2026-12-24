@@ -1,5 +1,13 @@
 # What's new
 
+## 1.1.0
+
+- Finding your Roomba works on more networks: if nobody answers the first call, roombi asks every address on your Wi-Fi, one by one
+- When it still can't find it, it tells you why (a guest network, a VPN, the wrong Wi-Fi, ...) and what to do, instead of a list of guesses
+- The Windows installer checks that the Start menu and desktop icons are really there, and tries other ways if they aren't. `roombi icon` puts them back
+- Used the Linux line inside Windows (WSL or Git Bash)? It now installs the Windows version for you
+- `roombi doctor` shows your networks, who else is on them, and fixes a missing icon
+
 ## 1.0.0
 
 The first one.

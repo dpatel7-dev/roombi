@@ -11,27 +11,27 @@ const { Reader, publishPacket, packet, readPublish } = require('../src/mqtt');
 
 // ── a homemade certificate, like the one inside a real robot ──
 const der = (tag, ...parts) => { const b = Buffer.concat(parts.map((p) => (Buffer.isBuffer(p) ? p : Buffer.from(p)))); const n = b.length; const len = n < 128 ? [n] : n < 256 ? [0x81, n] : [0x82, n >> 8, n & 255]; return Buffer.concat([Buffer.from([tag, ...len]), b]); };
-function certificate(bits = 2048) {
+function certificate(bits = 2048, cn = 'Roomba') {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: bits });
   const alg = der(0x30, der(6, Buffer.from('2a864886f70d01010b', 'hex')), der(5));
-  const name = der(0x30, der(0x31, der(0x30, der(6, [0x55, 4, 3]), der(12, 'Roomba'))));
+  const name = der(0x30, der(0x31, der(0x30, der(6, [0x55, 4, 3]), der(12, cn))));
   const tbs = der(0x30, der(0xa0, der(2, [2])), der(2, [1]), alg, name, der(0x30, der(0x17, '200101000000Z'), der(0x17, '400101000000Z')), name, publicKey.export({ type: 'spki', format: 'der' }));
   const cert = der(0x30, tbs, alg, der(3, [0], crypto.sign('sha256', tbs, privateKey)));
   return { key: privateKey.export({ type: 'pkcs8', format: 'pem' }), cert: `-----BEGIN CERTIFICATE-----\n${cert.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n` };
 }
 
 class FakeRobot {
-  constructor({ blid = '3167C41091720660', password = ':1:1500000000:abcDEF1234567890', sku = 'R675020', speed = 1, ciphers = 'AES128-SHA256:@SECLEVEL=0', tick = 100, state, bits } = {}) {
-    Object.assign(this, { blid, password, sku, ciphers, bits });
+  constructor({ blid = '3167C41091720660', password = ':1:1500000000:abcDEF1234567890', sku = 'R675020', speed = 1, ciphers = 'AES128-SHA256:@SECLEVEL=0', tick = 100, state, bits, cn, quiet = false } = {}) {
+    Object.assign(this, { blid, password, sku, ciphers, bits, cn, quiet });
     this.brain = new PretendRobot({ speed, tick, state }); this.pairing = false; this.socket = null; this.refused = 0; this.wifi = [];
   }
   async start() {
-    this.server = tls.createServer({ ...certificate(this.bits), ciphers: this.ciphers, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.2' }, (s) => this._meet(s));
+    this.server = tls.createServer({ ...certificate(this.bits, this.cn), ciphers: this.ciphers, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.2' }, (s) => this._meet(s));
     this.server.on('tlsClientError', () => {});
     await new Promise((r) => this.server.listen(0, r)); // 'localhost' can mean either kind of address
     this.port = this.server.address().port;
     this.udp = dgram.createSocket('udp4');
-    this.udp.on('message', (m, from) => { if (m.toString() === 'irobotmcs') this.udp.send(JSON.stringify({ ver: '3', hostname: `Roomba-${this.blid}`, robotname: 'Rosie', ip: '127.0.0.1', mac: '70:66:55:00:00:01', sw: '3.5.62', sku: this.sku, nc: 0, proto: 'mqtt', cap: { ota: 1, eco: 1, svcConf: 1 } }), from.port, from.address); });
+    this.udp.on('message', (m, from) => { if (m.toString() === 'irobotmcs' && !this.quiet) this.udp.send(JSON.stringify({ ver: '3', hostname: `Roomba-${this.blid}`, robotname: 'Rosie', ip: '127.0.0.1', mac: '70:66:55:00:00:01', sw: '3.5.62', sku: this.sku, nc: 0, proto: 'mqtt', cap: { ota: 1, eco: 1, svcConf: 1 } }), from.port, from.address); });
     await new Promise((r) => this.udp.bind(0, '127.0.0.1', r));
     this.udpPort = this.udp.address().port;
     this.brain.on('say', (rep) => this._say(rep));

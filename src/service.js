@@ -70,19 +70,26 @@ function turnOff() {
 
 /** Put roombi with your other apps: the Start menu and desktop on Windows, the app list on Linux. */
 function addIcon() {
-  const icons = path.join(__dirname, '..', 'web');
   if (WIN) {
-    const ps = '$s = New-Object -ComObject WScript.Shell\nforeach ($d in @([Environment]::GetFolderPath(\'Programs\'), [Environment]::GetFolderPath(\'Desktop\'))) { if (-not $d) { continue }; $l = $s.CreateShortcut((Join-Path $d \'roombi.lnk\')); $l.TargetPath = $env:ROOMBI_T; $l.Arguments = $env:ROOMBI_A; $l.IconLocation = $env:ROOMBI_I; $l.WorkingDirectory = $env:ROOMBI_W; $l.WindowStyle = 7; $l.Description = \'Your Roomba\'; $l.Save() }';
-    try { return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { stdio: 'ignore', windowsHide: true, timeout: 60000, env: { ...process.env, ROOMBI_T: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'conhost.exe'), ROOMBI_A: `--headless "${process.execPath}" "${ENTRY}" open`, ROOMBI_I: path.join(icons, 'roombi.ico'), ROOMBI_W: home() } }).status === 0; } catch { return false; }
+    let r; try { r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'icon.ps1'), '-Root', home()], { encoding: 'utf8', windowsHide: true, timeout: 60000 }); } catch (e) { return { ok: false, lines: [e.message] }; }
+    const lines = `${r.stdout || ''}\n${r.stderr || ''}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return { ok: r.status === 0, lines: lines.length ? lines : ['PowerShell didn\'t run'] };
   }
-  if (MAC) return false;
+  if (MAC) return { ok: false, lines: ['Macs open it from the terminal: roombi'] };
   fs.mkdirSync(path.dirname(menu()), { recursive: true });
-  fs.writeFileSync(menu(), `[Desktop Entry]\nType=Application\nName=roombi\nComment=Control your Roomba\nExec=${q(process.execPath)} ${q(ENTRY)} open\nIcon=${path.join(icons, 'icon-256.png')}\nCategories=Utility;\nTerminal=false\n`);
-  return true;
+  fs.writeFileSync(menu(), `[Desktop Entry]\nType=Application\nName=roombi\nComment=Control your Roomba\nExec=${q(process.execPath)} ${q(ENTRY)} open\nIcon=${path.join(__dirname, '..', 'web', 'icon-256.png')}\nCategories=Utility;\nKeywords=roomba;vacuum;robot;\nTerminal=false\nStartupNotify=false\n`);
+  for (const [c, a] of [['update-desktop-database', [path.dirname(menu())]], ['kbuildsycoca6', []], ['kbuildsycoca5', []]]) ok(c, a); // some desktops only look when told to
+  return { ok: true, lines: [`ok ${menu()}`] };
 }
 function removeIcon() {
-  if (WIN) { ok('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "foreach ($d in 'Programs','Desktop') { Remove-Item -ErrorAction SilentlyContinue (Join-Path ([Environment]::GetFolderPath($d)) 'roombi.lnk') }"]); return; }
+  if (WIN) { ok('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "foreach ($d in 'Programs','Desktop') { foreach ($x in 'lnk','url') { Remove-Item -ErrorAction SilentlyContinue (Join-Path ([Environment]::GetFolderPath($d)) ('roombi.' + $x)) } }"]); return; }
   fs.rmSync(menu(), { force: true });
 }
 
-module.exports = { launch, isOn, turnOn, turnOff, addIcon, removeIcon, ENTRY };
+/** Is there an icon in the app list? (null: can't tell on this kind of computer) */
+function hasIcon() {
+  if (WIN) { const d = path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'); return ['lnk', 'url'].some((x) => fs.existsSync(path.join(d, `roombi.${x}`))); }
+  return MAC ? null : fs.existsSync(menu());
+}
+
+module.exports = { hasIcon, launch, isOn, turnOn, turnOff, addIcon, removeIcon, ENTRY };

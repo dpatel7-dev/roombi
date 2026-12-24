@@ -23,7 +23,8 @@ export function setupView(A, brand) {
   return h('div.guide.sheet', null,
     h('header', null, brand(), more && h('button.link', { type: 'button', onclick: () => leave(A) }, 'Close')),
     h('ol.trail', { 'aria-label': 'Steps' }, TRAIL.map(([k, t], i) => (more && A.ui.setup.extra && k === 'account' ? null : h('li', { class: i < NOW[u.step] ? 'past' : i === NOW[u.step] ? 'on' : '', 'aria-current': i === NOW[u.step] ? 'step' : undefined }, h('span', null, t))))),
-    h('div.scroll', { 'data-key': u.step }, STEPS[u.step](A, u, st), u.err && h('p.err', { role: 'alert' }, u.err)));
+    A.s && A.s.update && A.local && h('p.newer', null, `roombi ${A.s.update} is out. `, h('button.link', { type: 'button', onclick: async () => { if (await A.do('update')) A.toast('Updating. This page reloads by itself in a minute.'); } }, 'Update now')),
+    h('div.scroll', { 'data-key': u.step }, u.step === 'wifi' && ['wsl', 'cloud', 'chromebook', 'container'].includes((st.place || {}).kind) ? lost(A, u, { why: st.place.kind }, st.place) : STEPS[u.step](A, u, st), u.err && h('p.err', { role: 'alert' }, u.err)));
 }
 function leave(A) { A.do('pairStop'); A.ui.setup = null; A.pointing = null; A.sig = null; if (A.stage) { A.stage.buttons([]); A.stage.view('room'); } A.draw(); }
 const attempt = async (A, u, fn) => { if (u.busy) return; u.busy = true; u.err = ''; A.draw(); try { await fn(); } catch (e) { u.err = e.message; } u.busy = false; A.draw(); };
@@ -83,12 +84,9 @@ const STEPS = {
 
   find(A, u, st) {
     const list = (st.found || []);
-    if (st.finding) return [h('h1', null, 'Looking...'), h('p', null, 'Calling out on your Wi-Fi to see who answers.'), h('div.radar', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), list.length > 0 && h('p', null, `Found ${list.length} so far.`), h('p.hint', null, 'If Windows asks about the firewall, tick Private networks and press Allow.')];
+    if (st.finding) return [h('h1', null, 'Looking...'), h('p', { role: 'status' }, { doors: 'Nobody answered the first call, so I\'m asking every device on your Wi-Fi, one by one.', look: 'Still nothing. Checking who else is here, to find out why.' }[st.step] || 'Calling out on your Wi-Fi to see who answers.'), h('div.radar', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), list.length > 0 && h('p', null, `Found ${list.length} so far.`), h('p.hint', null, 'This can take half a minute. If Windows asks about the firewall, tick Private networks and press Allow.')];
     if (list.length) return [h('h1', null, list.length > 1 ? 'Which one is it?' : 'There it is!'), list.map((r) => h('button.choice.found', { type: 'button', onclick: () => { u.home = r.model.buttons === 'home'; u.r = r; go(A, 'hold'); A.do('pair', { blid: r.blid }); } }, icon('bot', 34), h('b', null, r.name), h('span', null, `${r.model.name}${r.have ? '. Already added: pick it to pair again.' : ''}`), h('small', null, r.ip))), btn('Look again', () => A.do('find')), btn('Back', () => go(A, 'ready'))];
-    return [h('h1', null, 'No Roomba answered'), h('p', null, 'That\'s common. Go down this list, then look again:'),
-      steps('Is the Roomba\'s Wi-Fi light on and steady? If not, go back and put it on your Wi-Fi first.', 'Is this computer on the same Wi-Fi? A guest network doesn\'t count, and neither does a VPN: turn it off for now.', 'On Windows: did a firewall box pop up? Press Allow. If you pressed Cancel, search the Start menu for "Allow an app through Windows Firewall" and tick Node.js.', 'Take the Roomba off its dock and hold the big CLEAN button for 20 seconds to restart it. Put it back, wait two minutes.'),
-      btn('Look harder', () => A.do('find', { deep: true }), { kind: 'main', icon: 'wifi' }), btn('Back', () => go(A, 'ready')),
-      h('details', null, h('summary', null, 'I know its address'), h('p', null, 'You can see it in your router\'s app, or in iRobot\'s app under Wi-Fi details.'), field('Address', { type: 'text', inputmode: 'decimal', placeholder: '192.168.1.42', value: u.ip || '', oninput: (e) => { u.ip = e.target.value.trim(); } }), btn('Ask that address', () => A.do('find', { ip: u.ip })))];
+    return lost(A, u, st.report || {}, st.place || {});
   },
 
   hold(A, u, st) {
@@ -117,6 +115,30 @@ const STEPS = {
 
   phone(A, u) { return [h('h1', null, 'Want it on your phone too?'), h('p', null, 'You can also do this later, in Settings.'), phoneBox(A, u), btn('Finish', () => leave(A), { kind: 'main', icon: 'check' })]; },
 };
+/** Nobody answered. Say what was checked, the most likely reason, and what to do about it. */
+function lost(A, u, r, place) {
+  const near = (r.networks || []).find((n) => n.asked) || (r.networks || [])[0], sus = (r.suspects || [])[0];
+  const here = near ? `${near.name}, address ${near.ip}` : 'none';
+  const wifi2 = 'Is your Wi-Fi split in two, with a 5G one? The Roomba can only be on the one without 5G. That\'s fine, as long as both are the same router.';
+  const CASES = {
+    wsl: ['This is Linux inside Windows', 'You installed roombi in WSL (Ubuntu on Windows). From in there it can\'t reach your Wi-Fi, so it will never hear your Roomba, and it can\'t put itself in the Start menu. Install the Windows one instead:', ['Press the Windows key, type cmd, and press Enter. (The black one called Command Prompt, not Ubuntu.)', ['Paste this line and press Enter:', h('code.cmd', null, 'curl.exe -fsSL https://raw.githubusercontent.com/dpatel7-dev/roombi/main/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command "[Console]::In.ReadToEnd() | iex"')]]],
+    cloud: [`This computer isn't in your house`, `It's in ${place.name || 'a data center'}, so it can't hear your Roomba. Your Roomba only answers computers on your own Wi-Fi.`, ['Install roombi on a computer at home, on the same Wi-Fi as the Roomba. A Raspberry Pi works too.', 'To control it from this computer as well, turn on Control from anywhere there.']],
+    chromebook: ['Chromebooks keep Linux apps in a box', 'From inside it, roombi can\'t hear your Roomba.', ['Install roombi on a Windows or Linux computer at home, or on a Raspberry Pi.', 'Then open it from this Chromebook\'s browser: Settings, Use my phone.']],
+    container: ['roombi is running inside a container', 'From inside it, it can\'t hear your Roomba.', ['Install it straight on the computer, or give the container the host\'s network.']],
+    vm: ['This is a computer inside a computer', `It's running in ${place.name || 'a virtual machine'}, which usually hides it from your Wi-Fi.`, ['In the virtual machine\'s network settings, change NAT to Bridged, then look again.', 'Or install roombi on the real computer.']],
+    offline: ['This computer isn\'t on a network', 'Join the same Wi-Fi as your Roomba, then look again.', ['Open the Wi-Fi list on this computer and pick your home Wi-Fi.']],
+    vpn: ['I can only see a VPN', 'It hides your home network from roombi.', ['Turn the VPN off, or let it use your local network ("LAN access").', 'Then look again.']],
+    alone: ['I can\'t see anything else on this Wi-Fi', 'Your router is keeping its devices apart. That\'s what guest networks do.', ['Put this computer on your normal Wi-Fi, not the guest one.', 'The Roomba needs to be on the normal one too.', 'Still the same? In your router\'s app, turn off anything called AP isolation, client isolation or device isolation.']],
+    suspect: ['Something here looks like a Roomba', `There's a device at ${sus ? sus.ip : '?'} with a Roomba's front door, but it isn't saying its name. That usually means it needs a restart.`, ['Close iRobot\'s app on every phone.', 'Hold the robot\'s two small buttons (house and target) for about 10 seconds, until it restarts. Put it on its dock.', 'Wait two minutes, then look again.']],
+    notthere: ['Your Roomba isn\'t on this Wi-Fi', `I asked every address and there ${r.others === 1 ? 'is 1 other device' : `are ${r.others} other devices`} here, but none of them is a Roomba.`, ['Look at the Wi-Fi light on the robot. Off or blinking means it isn\'t on any Wi-Fi: press Put it on my Wi-Fi below.', 'Steady? Then it\'s on a different Wi-Fi than this computer. Open iRobot\'s app and see which one it says.', wifi2, 'Just put it on its dock? Give it two minutes to wake up.']],
+  };
+  const [t, sub, todo] = r.ip ? [`Nothing answered at ${r.ip}`, 'Either that\'s not the Roomba, or it\'s asleep.', ['Check the address again.', 'Put the Roomba on its dock and wait a minute.']] : CASES[r.why] || CASES.notthere;
+  const facts = `roombi ${A.s.version}: ${r.why || 'no answer'}. ${place.kind}${place.name ? ` (${place.name})` : ''}. Networks: ${(r.networks || []).map((n) => `${n.name} ${n.ip} (${n.kind}, asked ${n.asked})`).join('; ') || 'none'}. Others here: ${r.others ?? '?'}. Looks like one: ${(r.suspects || []).map((x) => `${x.ip} ${x.mac || ''}`).join('; ') || 'none'}.`;
+  return [h('h1', null, t), h('p', null, sub), steps(...todo),
+    !['wsl', 'cloud', 'chromebook', 'container'].includes(r.why) && btn('Look again', () => A.do('find'), { kind: 'main', icon: 'wifi' }), ['notthere', undefined].includes(r.why) && btn('Put it on my Wi-Fi', () => go(A, 'app')), btn('Back', () => go(A, 'ready')),
+    h('details', null, h('summary', null, 'What I checked'), h('p', null, 'This computer\'s network: ', h('b', null, here), near && near.asked ? `. I asked ${near.asked} addresses on it.` : '.'), h('p', null, 'Asking someone for help? Send them this:'), h('code.cmd', null, facts), btn('Copy it', async () => { try { await navigator.clipboard.writeText(facts); A.toast('Copied.'); } catch { A.toast('Select the text and copy it by hand.', true); } })),
+    h('details', null, h('summary', null, 'I know its address'), h('p', null, 'You can see it in your router\'s app, or in iRobot\'s app under Wi-Fi details.'), field('Address', { type: 'text', inputmode: 'decimal', placeholder: '192.168.1.42', value: u.ip || '', oninput: (e) => { u.ip = e.target.value.trim(); } }), btn('Ask that address', () => A.do('find', { ip: u.ip }))), pretend(A)];
+}
 const cloudLink = (A) => (A.local ? h('p.aside', null, 'No luck, or a newer model (i, j or s)? ', h('button.link', { type: 'button', onclick: () => go(A, 'cloud') }, 'Sign in to iRobot instead'), '.') : null);
 
 /** The code to scan with a phone, with the switch that lets phones in. */

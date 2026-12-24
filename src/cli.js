@@ -31,6 +31,7 @@ const HELP = `
   ${bold('roombi account')}         make your account here, or set a new password
 
   ${bold('roombi on')}  /  ${bold('off')}       start by itself when you sign in, or don't
+  ${bold('roombi icon')}            put the icon back in the Start menu or app list
   ${bold('roombi doctor')}          find out why something doesn't work
   ${bold('roombi update')}          get the newest version
   ${bold('roombi restart')}         turn the background part off and on again
@@ -149,11 +150,20 @@ async function doctor() {
   const h = await up();
   if (h) good(`The background part is running (port ${running().port}).`); else { say(dim('    The background part isn\'t running. Starting it...')); try { await ensure(); good('Started it.'); } catch (e) { bad(e.message); return; } }
   if (require('./service').isOn()) good('It starts by itself when you sign in.'); else bad('It doesn\'t start by itself.', 'Fix: roombi on');
+  const S = require('./service'); if (S.hasIcon() === false) { const r = S.addIcon(); if (r.ok) good('The icon was missing. Put it back.'); else bad('There\'s no icon, and this computer wouldn\'t take one.', r.lines.join(' / ')); } else if (S.hasIcon()) good('It has an icon with your other apps.');
   const s = await ask('snapshot', {});
   if (s.account) good(`Account: ${s.account.name}`); else bad('No account yet.', 'Fix: type roombi, and follow the steps.');
-  say(dim('    Looking for Roombas on your Wi-Fi...'));
-  const found = await require('./find').find({ timeout: 4000 });
-  if (found.length) found.forEach((r) => good(`Found ${r.name} (${r.sku}) at ${r.ip}`)); else bad('No Roomba answered.', 'Is it on its dock, with its Wi-Fi light on? Is this computer on the same Wi-Fi?');
+  const F = require('./find'), where = require('./place').place();
+  const IS = { wsl: 'This is Linux inside Windows (WSL). From in here roombi can\'t hear a Roomba.', cloud: `This computer is in ${where.name}, not in your house, so it can't hear your Roomba.`, chromebook: 'This is a Chromebook\'s Linux box. From in here roombi can\'t hear a Roomba.', container: 'This is inside a container, which usually can\'t hear a Roomba.', vm: `This is a virtual machine (${where.name}). Set its network to Bridged, or it can't hear a Roomba.` };
+  if (IS[where.kind]) bad(IS[where.kind], where.kind === 'wsl' ? 'Install the Windows version: https://github.com/dpatel7-dev/roombi#get-it' : 'Install roombi on a computer at home, on the same Wi-Fi as the Roomba.');
+  for (const n of F.networks()) say(dim(`    Network: ${n.name}, ${n.ip}${n.kind === 'home' ? '' : ` (${n.kind})`}`));
+  say(dim('    Looking for Roombas on your Wi-Fi. This can take half a minute...'));
+  let rep = null; const found = await F.find({ timeout: 4000, deep: 'auto', onReport: (r) => { rep = r; } });
+  if (found.length) found.forEach((r) => good(`Found ${r.name} (${r.sku || 'model unknown'}) at ${r.ip}`));
+  else {
+    const y = F.why(rep, where);
+    bad(`No Roomba answered (${y}). Other devices here: ${rep ? rep.others : 0}.`, { notthere: 'Your Roomba isn\'t on this Wi-Fi. Is its Wi-Fi light on and steady?', alone: 'I can\'t see any other device. Is this a guest Wi-Fi?', offline: 'This computer isn\'t on a network.', vpn: 'Turn off the VPN and try again.', suspect: `Something at ${rep && rep.suspects.map((x) => x.ip).join(', ')} looks like a Roomba. Restart it: hold its two small buttons for 10 seconds.` }[y]);
+  }
   for (const r of s.robots) if (r.pretend) good(`${r.name} is the pretend one.`); else if (r.online) good(`Connected to ${r.name}.`); else bad(`Can't connect to ${r.name} (${r.problem || 'still trying'}).`, r.problem === 'EAUTH' ? 'Its password changed. Set it up again: Settings, Add a Roomba.' : 'Close the iRobot app and Home Assistant: a Roomba only talks to one app at a time.');
 }
 
@@ -211,7 +221,7 @@ async function main(argv) {
     case 'on': case 'off': { const S = require('./service'); const okay = cmd === 'on' ? S.turnOn() : S.turnOff(); if (cmd === 'on') await ensure(); say(okay ? (cmd === 'on' ? 'roombi will start by itself when you sign in.' : 'roombi won\'t start by itself any more.') : red('This computer wouldn\'t let roombi change that.')); return undefined; }
     case 'restart': await quit(); await ensure(); say('Restarted.'); return undefined;
     case 'quit': await quit(); say('The background part is off. Timetables won\'t run until you open roombi again.'); return undefined;
-    case 'icon': say(require('./service').addIcon() ? 'roombi is with your other apps now.' : 'Couldn\'t add an icon here.'); return undefined;
+case 'icon': { const r = require('./service').addIcon(); if (r.ok) say(process.platform === 'win32' ? 'roombi is in the Start menu and on your desktop. Press the Windows key and type: roombi' : 'roombi is with your other apps now.'); else { say(red('This computer wouldn\'t take the icon:')); process.exitCode = 1; } r.lines.forEach((l) => say(dim(l))); return undefined; }
     case 'update': process.exitCode = (await selfUpdate()) || 0; return undefined;
     case 'uninstall': {
       if (process.stdin.isTTY && !rest.includes('--yes')) {

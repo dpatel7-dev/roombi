@@ -62,6 +62,7 @@ map show where they really are, and can clean rooms by name.
 | `roombi phone` | let phones in, and show the code to scan |
 | `roombi account` | make your account, or set a new password |
 | `roombi on` / `off` | start with your computer, or don't |
+| `roombi icon` | put the icon back in the Start menu |
 | `roombi doctor` | find out what's wrong |
 | `roombi update` / `uninstall` | newest version / remove it |
 

@@ -100,16 +100,45 @@ add_to_path() {
   PATH_NOTE="$rc"
 }
 
+# Linux inside Windows (WSL) can't hear a Roomba and has no Start menu, so what you
+# want is the Windows version. Get that one instead. (ROOMBI_WSL=1 installs here anyway.)
+windows_instead() {
+  printf '\n%s\n' "  ${B}$1${N}"
+  say "$2"
+  if [ -f "$ROOT/launcher" ]; then
+    old=$(cat "$ROOT/launcher")
+    if [ -x "$old" ]; then
+      step "Switching off the roombi that's in here"
+      "$old" quit >/dev/null 2>&1 || true
+      "$old" off >/dev/null 2>&1 || true
+    fi
+  fi
+  ps=$(command -v powershell.exe 2>/dev/null || true)
+  [ -n "$ps" ] || ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+  step "Installing the Windows version instead"
+  if [ -x "$ps" ] && (cd /mnt/c 2>/dev/null || cd /; "$ps" -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/$REPO/$BRANCH/install.ps1 | iex" </dev/null); then
+    return 0
+  fi
+  fail "couldn't reach Windows from in here. Press the Windows key, type cmd, press Enter, and paste:
+
+    curl.exe -fsSL https://raw.githubusercontent.com/$REPO/$BRANCH/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command \"[Console]::In.ReadToEnd() | iex\""
+}
+
 main() {
   OS=$(uname -s)
   ARCH=$(uname -m)
   case "$OS" in
     Darwin) OS=darwin ;;
-    Linux) OS=linux ;;
+    Linux)
+      OS=linux
+      if [ "${ROOMBI_WSL:-}" != 1 ] && grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null; then
+        windows_instead "You're in Linux inside Windows (WSL)." "From in here, roombi can't hear your Roomba or show up in the Start menu."
+        return 0
+      fi
+      ;;
     MINGW* | MSYS* | CYGWIN*)
-      fail "on Windows, run this in PowerShell instead:
-
-    irm https://raw.githubusercontent.com/$REPO/$BRANCH/install.ps1 | iex"
+      windows_instead "This is Windows." "That was the Linux line, but never mind."
+      return 0
       ;;
     *) fail "sorry, $OS isn't supported yet." ;;
   esac
@@ -185,7 +214,11 @@ EOF
   "$BIN_DIR/roombi" icon >/dev/null 2>&1 || true
   if [ "${ROOMBI_NO_AUTOSTART:-}" != 1 ] && [ ! -f "$ROOT/installed" ]; then "$BIN_DIR/roombi" on >/dev/null 2>&1 || true; fi
   : >"$ROOT/installed"
-  "$BIN_DIR/roombi" restart >/dev/null 2>&1 || true
+  if ! started=$("$BIN_DIR/roombi" restart 2>&1); then
+    fail "roombi is installed, but it wouldn't start:
+$started
+    Send that to whoever is helping you, or run: roombi doctor"
+  fi
 
   printf '\n%s\n' "  ${G}Done.${N} ${B}$version${N} is installed."
   if [ "${ROOMBI_NO_OPEN:-}" = 1 ]; then printf '\n'; return 0; fi

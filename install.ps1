@@ -149,17 +149,29 @@ exit /b %ERRORLEVEL%
     if ($LASTEXITCODE -ne 0) { throw "roombi was installed but won't start. Try: $binDir\roombi.cmd --version" }
 
     $cmd = Join-Path $binDir 'roombi.cmd'
-    & $cmd icon | Out-Null
+    # straight from here, not through roombi, and with a look whether it worked
+    $icons = @()
+    try {
+      $iconScript = (Get-Content -Raw (Join-Path $appDir 'src\icon.ps1')) -replace '(?m)^exit \$bad\s*$', ''
+      $icons = @(& ([scriptblock]::Create($iconScript)) -Root $root)
+    } catch { $icons = @("no icon ($($_.Exception.Message))") }
     $first = Join-Path $root 'installed'
     if (($env:ROOMBI_NO_AUTOSTART -ne '1') -and -not (Test-Path $first)) { & $cmd on | Out-Null }
     Set-Content -Path $first -Value $version -Encoding ASCII
-    & $cmd restart | Out-Null
+    $started = & $cmd restart | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "roombi is installed, but it would not start. Run this to see why: $cmd doctor`n$started" }
 
     Write-Host ''
     Write-Host "  Done. $version is installed." -ForegroundColor Green
     Write-Host ''
     if ($env:ROOMBI_NO_OPEN -ne '1') {
-      Write-Host '  From now on, open roombi from the Start menu or your desktop.'
+      if (@($icons | Where-Object { $_ -like 'ok *' }).Count) {
+        Write-Host '  To open it next time: press the Windows key, type roombi, press Enter.'
+        Write-Host '  (There is an icon on your desktop too.)'
+      } else {
+        Write-Host "  This computer would not take an icon. To open roombi, run: $cmd" -ForegroundColor Yellow
+        $icons | ForEach-Object { Write-Host "    $_" }
+      }
       Write-Host '  It starts when you sign in, so timetables work. Changed your mind? Type: roombi off'
       Write-Host '  (New terminal windows know the word "roombi". This one does not yet.)'
       Write-Host ''

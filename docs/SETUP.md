@@ -97,10 +97,19 @@ Your phone has to be on your home Wi-Fi. Want it to work everywhere? See [Contro
 
 ## When something doesn't work
 
-**"No Roomba answered."** Nine times out of ten it's one of these:
-the Roomba's Wi-Fi light isn't steady, the computer is on a guest network or a VPN, or Windows' firewall
-said no. For the firewall: press the Windows key, type *Allow an app through Windows Firewall*, open it, press
-*Change settings*, and tick **Node.js** under Private. Then press **Look harder**.
+**It can't find my Roomba.** roombi tells you the most likely reason and what to do. The usual ones:
+
+- *Your Roomba isn't on this Wi-Fi.* Its Wi-Fi light is off or blinking, or it's on a different Wi-Fi than this computer.
+- *I can't see anything else on this Wi-Fi.* You're on a guest network, which keeps devices apart. Use the normal one.
+- *This computer isn't in your house*, or *This is Linux inside Windows.* roombi has to be on a real computer at home.
+- Windows' firewall said no. Press the Windows key, type *Allow an app through Windows Firewall*, open it, press
+  *Change settings*, and tick **Node.js** under Private.
+
+Under **What I checked** there's a line you can copy and send to someone who's helping you.
+
+**There's no icon in the Start menu.** Press the Windows key and type `roombi`: new apps don't always show at the top.
+Not there? Press the Windows key, type `cmd`, press Enter, then type `roombi icon` and press Enter. (Did you install it
+in an Ubuntu or Linux window? That one can't use the Start menu. Do step 1 again, in **Command Prompt**.)
 
 **"Another app is talking to it."** Close iRobot's app on every phone (swipe it away), and turn off the Roomba
 in Home Assistant. Wait half a minute.

@@ -14,15 +14,16 @@ const F = require('./find');
 const Pair = require('./pair');
 const Wifi = require('./wifi');
 const { model } = require('./models');
+const { place } = require('./place');
 const VERSION = require('../package.json').version;
 
 const oops = (m, status = 400) => Object.assign(new Error(m), { status });
 const PRETEND = 'PRETEND675';
 
 class Hub extends EventEmitter {
-  constructor(store, { accounts, minute = 60000, notify = () => {}, service = null, find = F.find, pair = Pair, wifi = Wifi, port } = {}) {
+  constructor(store, { accounts, minute = 60000, notify = () => {}, service = null, find = F.find, pair = Pair, wifi = Wifi, port, where = place } = {}) {
     super();
-    Object.assign(this, { store, accounts, minute, notify, service, _find: find, _pair: pair, _wifi: wifi, robotPort: port });
+    Object.assign(this, { store, accounts, minute, notify, service, _find: find, _pair: pair, _wifi: wifi, robotPort: port, place: where });
     this.robots = new Map(); this.jobs = new Map(); this.runner = null; this.lastRun = null;
     this.setup = { finding: false, found: null, pairing: null, wifi: null };
     this.extra = {}; // the server and the anywhere link add their bits here
@@ -140,7 +141,7 @@ class Hub extends EventEmitter {
       run: this.runner ? this.runner.now : null, lastRun: this.lastRun,
       schedules, next: nx ? { at: nx.at.getTime(), id: nx.schedule.id } : null,
       history: this.store.get('history', []).slice(-120), notices: this.store.get('notices', []).slice(-12),
-      setup: { finding: this.setup.finding, found: this.setup.found, pairing: this.setup.pairing, wifi: this.setup.wifi },
+      setup: { finding: this.setup.finding, step: this.setup.step, report: this.setup.report, place: this.place(), found: this.setup.found, pairing: this.setup.pairing, wifi: this.setup.wifi },
       settings: { ...this.settings }, account: this.accounts && this.accounts.exists ? { name: this.accounts.me.name, devices: this.accounts.list() } : null,
       ...this.extra,
     };
@@ -198,7 +199,12 @@ const ACTIONS = {
     if (this.setup.finding) return;
     this.setup.finding = true; this.setup.found = []; this._changed('setup');
     const tag = (r) => ({ ...r, cap: undefined, model: model(r.sku), have: this.robots.has(r.blid) });
-    try { const list = await this._find({ deep: !!deep, ip: ip || null, onFound: (r) => { this.setup.found.push(tag(r)); this._changed('setup'); } }); this.setup.found = list.map(tag); } finally { this.setup.finding = false; }
+    this.setup.step = 'shout'; this.setup.report = null; let report = null;
+    try {
+      const list = await this._find({ deep: ip ? false : deep === false ? false : 'auto', ip: ip || null, onStep: (step) => { this.setup.step = step; this._changed('setup'); }, onReport: (r) => { report = r; }, onFound: (r) => { this.setup.found.push(tag(r)); this._changed('setup'); } });
+      this.setup.found = list.map(tag);
+      if (!list.length) this.setup.report = ip ? { ip } : { ...(report || { networks: [], others: 0, suspects: [] }), why: F.why(report, this.place()) };
+    } finally { this.setup.finding = false; }
     return this.setup.found;
   }),
   pair: a(async function ({ blid, ip }) {
@@ -220,9 +226,9 @@ const ACTIONS = {
     if (!email || !password) throw oops('Type the email and password you use in iRobot\'s app.');
     const list = await this._pair.askCloud(String(email).trim(), String(password), { country: /^[A-Z]{2}$/.test(country || '') ? country : 'US' });
     if (!list.length) throw oops('That iRobot account has no robots in it.');
-    const near = await this._find({});
+    const near = await this._find({}), odd = ((this.setup.report || {}).suspects || []);
     let added = 0;
-    for (const r of list) { const n = near.find((x) => x.blid === r.blid); if (r.password) { this._join({ id: r.blid, password: r.password, name: r.name, sku: r.sku, software: r.software, ip: n ? n.ip : '', mac: n && n.mac }); added++; } }
+    for (const r of list) { const n = near.find((x) => x.blid === r.blid); if (r.password) { this._join({ id: r.blid, password: r.password, name: r.name, sku: r.sku, software: r.software, ip: n ? n.ip : list.length === 1 && odd.length === 1 ? odd[0].ip : '', mac: n && n.mac }); added++; } }
     if (!added) throw oops('iRobot listed your robots but not their passwords.');
     return { added, near: near.length };
   }, true),
