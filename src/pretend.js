@@ -37,6 +37,7 @@ class PretendRobot extends EventEmitter {
       this.sec += s; this.drain = (this.drain || 0) + s;
       const lose = Math.floor(this.drain / 42); // about 70 minutes a charge
       if (lose) { this.drain -= lose * 42; this.tell({ batPct: Math.max(0, this.state.batPct - lose) }); }
+      if (this.state.cap.pose) this._wander(s);
       const min = Math.floor(this.sec / 60);
       if (min !== this.ms.mssnM) this.mission({ mssnM: min, sqft: 0 });
       if (cycle === 'spot' && this.sec > 180) { this.mission({ phase: 'stop', cycle: 'none' }); this.sec = 0; }
@@ -50,7 +51,11 @@ class PretendRobot extends EventEmitter {
       if (gain) { this.fill -= gain * 100; this.tell({ batPct: Math.min(100, this.state.batPct + gain) }); }
     }
   }
-  _goHome(phase) { this.homeIn = 25; this.mission({ phase }); }
+  _goHome(phase) { this.homeIn = 25; this._count(); this.mission({ phase }); }
+  /** With cap.pose it's a model that knows where it is: tidy rows, in an L-shaped room. */
+  _wander(s) { this.far = (this.far || 0) + s * 27; const row = Math.floor(this.far / 380), at = this.far % 380, y = -120 + (row * 28) % 330, len = y > 90 ? 220 : 380, k = Math.min(at, len); this.tell({ pose: { theta: row % 2 ? 180 : 0, point: { x: Math.round(row % 2 ? len - k : k), y } } }); }
+  /** Its lifetime counters go up after each clean, like a real one's. */
+  _count() { const m = Math.max(1, this.sec / 60), r = this.state.bbrun, b = this.state.bbswitch; if (this.ms.cycle !== 'clean' || this.ms.phase === 'charge') return; this.tell({ bbrun: { ...r, nScrubs: r.nScrubs + Math.round(m / 5), nCliffsF: r.nCliffsF + Math.round(m / 9) }, bbswitch: { ...b, nBumper: b.nBumper + Math.round(m * 11) } }); }
 
   /** A message on 'cmd' or 'delta', just like the real one gets. */
   hear(topic, payload) {

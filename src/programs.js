@@ -1,7 +1,9 @@
 'use strict';
 // Programs: a list of steps for the Roomba, and what to do when things happen.
 //
-//   { id, name, color, repeat: 1, steps: [...], rules: { stuck, bin, low } }
+//   { id, name, color, repeat: 1, steps: [...], rules: { stuck, bin, low }, room }
+//
+// `room` is one of the rooms you drew, and `mark` a place marked in it, so the picture can show them.
 //
 // Steps
 //   clean   { until: 'done' | 'minutes' | 'battery', minutes, battery, rooms }
@@ -10,7 +12,7 @@
 //   charge  { to: 90 }             wait until the battery is this full
 //   wait    { minutes }            do nothing for a while
 //   until   { time: '15:30' }      do nothing until this time
-//   ask     { text }               wait for a person to press Continue
+//   ask     { text, list, mark }   wait for a person to press Continue (list: things to do first)
 //   beep    { times }              play its sound (only off the dock)
 //   set     { key, value }         change a setting (models that have it)
 //   empty   {}                     empty into a Clean Base (models that have one)
@@ -28,6 +30,8 @@ const RULES = { stuck: ['help', 'retry', 'tell'], bin: ['home', 'ask', 'ignore']
 const num = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
 const text = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 
+const isId = (v) => /^[a-z0-9-]{1,40}$/.test(v || ''), mark = (s) => (isId(s.mark) ? { mark: s.mark } : {});
+
 const STEPS = {
   clean: (s) => {
     const until = ['done', 'minutes', 'battery'].includes(s.until) ? s.until : 'done';
@@ -37,12 +41,12 @@ const STEPS = {
     if (Array.isArray(s.rooms) && s.rooms.length) out.rooms = s.rooms.map((r) => text(r, 60)).slice(0, 20);
     return out;
   },
-  spot: () => ({ type: 'spot' }),
+  spot: (s) => ({ type: 'spot', ...mark(s) }),
   home: () => ({ type: 'home' }),
   charge: (s) => ({ type: 'charge', to: num(s.to, 20, 100, 90) }),
   wait: (s) => ({ type: 'wait', minutes: num(s.minutes, 1, 720, 10) }),
   until: (s) => ({ type: 'until', time: /^([01]\d|2[0-3]):[0-5]\d$/.test(s.time) ? s.time : '15:00' }),
-  ask: (s) => ({ type: 'ask', text: text(s.text, 160) || 'Ready to carry on?' }),
+  ask: (s) => { const list = (Array.isArray(s.list) ? s.list : []).map((x) => text(x, 160)).filter(Boolean).slice(0, 10); return { type: 'ask', text: text(s.text, 160) || 'Ready to carry on?', ...(list.length ? { list } : {}), ...mark(s) }; },
   beep: (s) => ({ type: 'beep', times: num(s.times, 1, 5, 1) }),
   set: (s) => {
     const ok = { passes: ['auto', 'one', 'two'], power: ['auto', 'high', 'low'], edge: ['on', 'off'] };
@@ -58,7 +62,7 @@ function tidy(p) {
   if (!steps.length) throw new Error('A program needs at least one step.');
   const rules = {};
   for (const [k, ok] of Object.entries(RULES)) rules[k] = ok.includes(p.rules && p.rules[k]) ? p.rules[k] : ok[0];
-  return { id: /^[a-z0-9-]{3,40}$/.test(p.id || '') ? p.id : crypto.randomBytes(6).toString('hex'), name: text(p.name, 40) || 'My program', color: COLORS.includes(p.color) ? p.color : 'teal', repeat: num(p.repeat, 1, 5, 1), steps, rules, about: text(p.about, 160) };
+  return { id: /^[a-z0-9-]{3,40}$/.test(p.id || '') ? p.id : crypto.randomBytes(6).toString('hex'), name: text(p.name, 40) || 'My program', color: COLORS.includes(p.color) ? p.color : 'teal', repeat: num(p.repeat, 1, 5, 1), steps, rules, about: text(p.about, 160), ...(isId(p.room) ? { room: p.room } : {}) };
 }
 
 /** The ones it comes with. They're yours to change. */
@@ -85,7 +89,8 @@ class Runner extends EventEmitter {
     super();
     this.robot = robot; this.program = program; this.minute = minute; this.clock = clock;
     this.stopper = new AbortController();
-    this.now = { program: program.id, name: program.name, color: program.color, by, robot: robot.id, steps: program.steps, step: 0, round: 1, rounds: program.repeat, started: Date.now(), cleaned: 0, state: 'running', ask: null, note: '', trouble: null };
+    this.now = { program: program.id, name: program.name, color: program.color, by, robot: robot.id, steps: program.steps, step: 0, round: 1, rounds: program.repeat, started: Date.now(), cleaned: 0, state: 'running', ask: null, note: '', trouble: null, room: program.room || null, mark: null };
+    this.seenAt = by === 'you' ? Date.now() : 0;
     this.setMaxListeners(50);
   }
   _set(x) { Object.assign(this.now, x); this.emit('change'); }
@@ -102,7 +107,7 @@ class Runner extends EventEmitter {
     try {
       for (let r = 1; r <= this.program.repeat; r++) {
         for (let i = 0; i < this.program.steps.length; i++) {
-          this._set({ round: r, step: i, stepStarted: Date.now(), stepCleaned: 0, note: '', ask: null, trouble: null });
+          this._set({ round: r, step: i, stepStarted: Date.now(), stepCleaned: 0, note: '', ask: null, list: null, mark: this.program.steps[i].mark || null, trouble: null });
           await this[`do_${this.program.steps[i].type}`](this.program.steps[i], this.program.steps[i + 1]);
           this._check();
         }
@@ -117,12 +122,12 @@ class Runner extends EventEmitter {
     return this.now;
   }
 
-  async _ask(q) {
-    this._set({ ask: q });
-    this._tell(`${this.robot.name} needs you`, q, true);
+  async _ask(q, list = null) {
+    this._set({ ask: q, list });
+    if (Date.now() - this.seenAt > this.minute / 10) this._tell(`${this.robot.name} needs you`, q, true); // you pressed a button a moment ago: you're looking at it already
     await new Promise((r) => { this.answered = r; this.signal.addEventListener('abort', r, { once: true }); });
-    this.answered = null;
-    this._set({ ask: null });
+    this.answered = null; this.seenAt = Date.now();
+    this._set({ ask: null, list: null });
     this._check();
   }
 
@@ -244,7 +249,7 @@ class Runner extends EventEmitter {
     this._set({ note: `Waiting until ${s.time}.` });
     while (this.clock() < at) { await this._sleep(Math.min(20000, at - this.clock())); this._check(); }
   }
-  async do_ask(s) { await this._ask(s.text); }
+  async do_ask(s) { await this._ask(s.text, s.list); }
   async do_beep(s) { for (let i = 0; i < s.times; i++) { try { this.robot.beep(); } catch (e) { this._set({ note: e.message }); return; } await this._sleep(this.minute / 15); this._check(); } }
   async do_set(s) {
     if (!this.robot.features[s.key]) { this._set({ note: 'This model doesn\'t have that setting, so I skipped it.' }); return; }

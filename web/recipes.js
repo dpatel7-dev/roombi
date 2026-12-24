@@ -58,11 +58,15 @@ export const QUICK = [
   ['One room', 'home', { where: 'room', time: 'm25', then: 'call' }],
   ['Pet hair', 'heart', { where: 'all', time: 'm30', then: 'again', low: 'finish', stuck: 'help' }],
 ];
-export function sentence(d, set, bot) {
-  const f = bot.features, up = (k) => (v) => set({ ...d, [k]: v }), rooms = bot.rooms || [];
+/** The drawn room this sentence is about, if it is about one. */
+export const mine = (d, drawn) => (d.where.startsWith('my:') ? (drawn || []).find((r) => `my:${r.id}` === d.where) : null);
+export function sentence(d, set, bot, drawn = []) {
+  const f = bot.features, up = (k) => (v) => set({ ...d, [k]: v }), rooms = bot.rooms || [], my = mine(d, drawn);
+  const where = [['all', 'everywhere'], ...drawn.map((r) => [`my:${r.id}`, r.name]), ['room', drawn.length ? 'a room I haven\'t drawn' : 'one room'], ['spot', 'one small spot'], ...rooms.map((r) => [r.id, r.name])];
+  if (my) return h('div.sentence', null, h('p.big', null, 'Clean ', pick(d.where, where, (v) => set({ ...FIRST, where: v, time: v.startsWith('my:') ? 'auto' : v === 'room' ? 'm25' : 'done', then: v === 'room' ? 'call' : 'home' }), { label: 'Where', tone: 'leaf' }), ' ', pick(d.time, [['auto', `for as long as it needs (${mins(my.minutes)})`], ...MIN.map((m) => [`m${m}`, `for ${m} minutes`])], up('time'), { label: 'How long', tone: 'teal' }), my.dock ? ', then go home.' : ', then beep and call me.'), h('p.hint', null, my.dock ? 'It asks you to get the room ready first.' : 'It tells you when to carry it in.'));
   const long = [['done', 'until it\'s done'], ...MIN.map((m) => [`m${m}`, `for ${m} minutes`]), ['b50', 'until the battery is half empty']];
   return h('div.sentence', null,
-    h('p.big', null, 'Clean ', pick(d.where, [['all', 'everywhere'], ['room', 'one room'], ['spot', 'one small spot'], ...rooms.map((r) => [r.id, r.name])], (v) => set({ ...d, where: v, then: v === 'room' ? 'call' : d.then === 'call' ? 'home' : d.then, time: v === 'room' && d.time === 'done' ? 'm25' : rooms.some((r) => r.id === v) ? 'done' : d.time }), { label: 'Where', tone: 'leaf' }), ' ',
+    h('p.big', null, 'Clean ', pick(d.where, where, (v) => set(v.startsWith('my:') ? { ...FIRST, where: v, time: 'auto' } : { ...d, where: v, then: v === 'room' ? 'call' : d.then === 'call' ? 'home' : d.then, time: v === 'room' && d.time === 'done' ? 'm25' : rooms.some((r) => r.id === v) ? 'done' : d.time }), { label: 'Where', tone: 'leaf' }), ' ',
       d.where !== 'spot' && [pick(d.time, long, up('time'), { label: 'How long', tone: 'teal' }), ', '], 'then ', pick(d.then, d.where === 'room' ? [['call', 'beep and call me'], ['stay', 'stop there']] : [['home', 'go home'], ['again', 'charge and do it again'], ['stay', 'stop there']], up('then'), { label: 'And then', tone: 'iris' }), '.'),
     (f.passes || f.power) && h('p', null, f.passes && ['Go over it ', pick(d.passes, VALUES.passes[1], up('passes'), { label: 'How many times' }), '. '], f.power && ['Suction: ', pick(d.power, VALUES.power[1], up('power'), { label: 'Suction' }), '.']),
     Object.entries(RULE).filter(([, r]) => !r.needs || r.needs(f)).map(([k, r]) => h('p', null, r.q, ' ', pick(d[k], r.o, up(k), { label: r.q, tone: 'coral' }), '.')),

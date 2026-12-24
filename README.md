@@ -34,20 +34,25 @@ No Roomba nearby? Pick *Try roombi with a pretend one* and play with everything.
 | **No** | Roombas without Wi-Fi |
 
 What you see depends on what your model can do. A 675 has no map, so it can't tell anyone where it is: the
-path in the picture is a guess, and "clean one room" means you carry it in and shut the door. Models with a
-map show where they really are, and can clean rooms by name.
+path in the picture is a guess, and it can't see your room. So you draw the room once, in about two minutes.
+To clean another room, you carry it in and shut the door. Models with a map show where they really are, draw the
+floor by themselves, and can clean rooms by name.
 
 ## What it does
 
+- **Rooms.** Draw your room: how big, where the dock and the sofa are, what's dirty, what to stay away from. The 3D
+  picture becomes your room. Then clean all of it, or just the dirty spots. roombi works out how long it needs.
 - **Clean.** Fill in a sentence: *Clean everywhere for 30 minutes, then go home. If it gets stuck, beep until I help it.*
 - **Programs.** Put steps in a row: clean, go home, charge, wait for me, beep, do it again. Choose what
   happens if it gets stuck, the battery runs out, or the bin fills up (on models that can tell).
 - **Timetable.** A simple one saved inside the robot (works with the computer off), and one that runs your programs.
-- **The 3D model.** Look at it in the room, from above, underneath or inside. When something jams, it turns
+- **The 3D model.** Look at it close up, with the whole room, from above, underneath or inside. When something jams, it turns
   over, lights up that part, and tells you how to fix it. Click any part to see what it's for.
 - **Care.** Reminds you to clean the filter, brushes and wheels, and shows you how.
 - **History.** Every clean, how long it took, and whether it needed help.
 - **Your phone.** Scan a code and you're in. [Away from home too](docs/ANYWHERE.md), if you want.
+
+![Drawing a room from above: a sofa, a rug, the dock, a yellow dirty spot and a red place to keep out of](docs/img/draw.jpg)
 
 ![The robot turned over with its jammed brushes lit up red, and five steps to fix them](docs/img/stuck.jpg)
 
@@ -57,6 +62,7 @@ map show where they really are, and can clean rooms by name.
 | --- | --- |
 | `roombi` | open the app |
 | `roombi clean` / `pause` / `stop` / `home` / `beep` | do that |
+| `roombi clean kitchen` | clean a room you drew |
 | `roombi run quick tidy` | run a program |
 | `roombi status` | see what it's doing |
 | `roombi phone` | let phones in, and show the code to scan |

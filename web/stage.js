@@ -1,23 +1,25 @@
-// The living room: the floor, the dock, the dust, Fluff, and the Roomba in it, doing
-// whatever the real one is doing. Models with a map show where they really are. The
-// others (like the 675) can't tell anyone where they are, so the path here is a guess,
-// but everything else is live: moving or not, brushes, battery, bin, lights, trouble.
+// The picture: your room (or a made-up one until you draw yours), with the Roomba in it
+// doing whatever the real one is doing. Models with a map show where they really are. The
+// others (like the 675) can't tell anyone where they are, so the path here is a guess, but
+// everything else is live: moving or not, brushes, battery, bin, lights, trouble. It's also
+// where you draw a room: pick things up and put them where they really stand.
 
 import * as THREE from './vendor/three.js';
 import { buildRobot, buildDock, mat, mesh, box } from './roomba3d.js';
+import { DEMO, KIND, half, onWall, DOCK, DOOR } from './plan.js';
+import { Ground, Drive, turn, OUT } from './drive.js';
+import { buildShell, buildThing, buildMark, buildMissed, buildSeen, floorPicture, release, rnd } from './house.js';
 import { paint } from './bunny.js';
 
 const PI = Math.PI, V = (x, y, z) => new THREE.Vector3(x, y, z);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const turn = (from, to) => { let d = (to - from) % (2 * PI); if (d > PI) d -= 2 * PI; if (d < -PI) d += 2 * PI; return d; };
-const ROOM = { w: 34, d: 24 }, HOME = { x: 9, z: -ROOM.d / 2 + 0.75 }, OUT = 1.62; // where the robot sits, in front of the dock's tower
 
 const LOOK = {
-  light: { sky: 0xdfe5f2, wall: 0xe4eaff, skirt: 0xffffff, sun: 0xfff3dd, sunI: 2.35, hemi: 0xffffff, ground: 0xb9a48c, hemiI: 0.8, lamp: 0, wood: ['#d8b48a', '#cfa97d', '#e0be97', '#c99f72', '#d5b083'] },
-  dark: { sky: 0x171a28, wall: 0x39406a, skirt: 0x4a527f, sun: 0x9fb0ff, sunI: 0.75, hemi: 0x7f8bd0, ground: 0x4a3d52, hemiI: 1.5, lamp: 60, wood: ['#7a5f4c', '#6f5544', '#846853', '#664d3e', '#785c49'] },
+  light: { sky: 0xdfe5f2, sun: 0xfff3dd, sunI: 2.35, hemi: 0xffffff, ground: 0xb9a48c, hemiI: 0.8, lamp: 0, dim: 1 },
+  dark: { sky: 0x171a28, sun: 0x9fb0ff, sunI: 0.75, hemi: 0x7f8bd0, ground: 0x4a3d52, hemiI: 1.5, lamp: 60, dim: 0.36 },
 };
-// where the camera goes: angle round, angle down from straight up, how far
-const VIEWS = { room: [0.62, 0.98, 15], top: [0, 0.06, 17], under: [0.5, 0.95, 7.8], inside: [0.5, 0.9, 9] };
+// where the camera goes: angle round, angle down from straight up, how far (0: far enough to see the whole room)
+const VIEWS = { room: [0.62, 0.98, 15], whole: [0.5, 0.78, 0], top: [0, 0.05, 0], edit: [0, 0.05, 0], under: [0.5, 0.95, 7.8], inside: [0.5, 0.9, 9] };
 // how to hold the robot to show a part: flipped over or not, turned, and the camera
 const SHOW = {
   body: { view: [0.6, 0.95, 7] }, bumper: { view: [0.25, 1.2, 6.2] }, eye: { view: [0.2, 1.0, 5] }, clean: { view: [0.12, 0.5, 4.2] }, buttons: { view: [0.12, 0.5, 4.4] },
@@ -26,27 +28,22 @@ const SHOW = {
   dock: { dock: 1, view: [0.7, 1.05, 9] },
 };
 
-function canvasTexture(w, h, draw, repeat) {
-  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; draw(cv.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); } return t;
-}
-const rnd = (() => { let s = 7; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
+/** For models with a map, and no room drawn: open space with the dock in the middle. */
+const OPEN = { dock: { x: 0, z: 0, a: 0 }, home: { x: 0, z: OUT }, w: 34, d: 24, hits: () => false, onRug: () => false };
 
 export class Stage {
   constructor(canvas, { calm = false, onPick = () => {} } = {}) {
     this.canvas = canvas; this.calm = calm; this.onPick = onPick;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.0;
     this.scene = new THREE.Scene(); this.camera = new THREE.PerspectiveCamera(34, 1, 0.1, 200);
     this.now = { doing: 'offline', battery: null, bin: {}, moving: false, docked: true }; this.features = {};
-    this.sim = { x: HOME.x, z: HOME.z + OUT, a: 0, v: 0, plan: null, bump: 0, t: 0 };
-    this.cam = { th: VIEWS.room[0], ph: VIEWS.room[1], r: VIEWS.room[2], at: V(HOME.x, 0.5, HOME.z + 2), want: [...VIEWS.room], off: [0, 0, 1] };
+    this.cam = { th: 0.62, ph: 0.98, r: 15, at: V(0, 0.5, 0), off: [0, 0, 1] };
     this.mode = 'room'; this.part = null; this.glow = null; this.press = [];
     this.pose = { lift: 0, flip: 0, open: 0, bin: 0 };
     this._lights(); this._room(); this._robot(); this._dust(); this._bunnies(); this._hands();
-    this.theme('light'); this.resize();
+    this.house(DEMO); this.theme('light'); this.resize(); this.cam.at.set(this.drive.x, 0.5, this.drive.z);
     this.last = performance.now(); this.frames = 0;
     this.loop = (t) => { this.raf = requestAnimationFrame(this.loop); this._frame(t); };
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
@@ -56,10 +53,9 @@ export class Stage {
   // ── building it ──
   _lights() {
     this.hemi = new THREE.HemisphereLight(0xffffff, 0xb9a48c, 1); this.sun = new THREE.DirectionalLight(0xffffff, 2);
-    this.sun.position.set(-12, 22, 10); this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.radius = 5; this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03;
-    const c = this.sun.shadow.camera; c.left = -20; c.right = 20; c.top = 16; c.bottom = -16; c.far = 60;
+    this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.radius = 5; this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.03;
     this.fill = new THREE.DirectionalLight(0xbfd0ff, 0.5); this.fill.position.set(10, 8, 14);
-    this.lamp = new THREE.PointLight(0xffc27a, 0, 26, 1.6); this.lamp.position.set(-14.2, 9, -9.4);
+    this.lamp = new THREE.PointLight(0xffc27a, 0, 0, 1.6);
     this.scene.add(this.hemi, this.sun, this.sun.target, this.fill, this.lamp);
     // something soft for the shiny parts to reflect
     const room = new THREE.Scene(); room.background = new THREE.Color(0x8c93ad);
@@ -67,52 +63,62 @@ export class Stage {
     const p = new THREE.PMREMGenerator(this.renderer); this.scene.environment = p.fromScene(room, 0.06).texture; this.scene.environmentIntensity = 0.45; p.dispose();
   }
 
-  _wood(colors) {
-    return canvasTexture(1024, 1024, (g, W, H) => {
-      const rows = 8, h = H / rows;
-      for (let r = 0; r < rows; r++) { let x = -rnd() * 400; while (x < W) { const w = 300 + rnd() * 340; g.fillStyle = colors[Math.floor(rnd() * colors.length)]; g.fillRect(x, r * h, w, h); g.globalAlpha = 0.07; g.strokeStyle = '#3a2416'; for (let i = 0; i < 9; i++) { const y = r * h + rnd() * h, d = (rnd() - 0.5) * 16; g.lineWidth = 1 + rnd() * 2; g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + w * 0.3, y + d, x + w * 0.6, y - d, x + w, y + d * 0.4); g.stroke(); } g.globalAlpha = 0.35; g.fillStyle = '#4a3020'; g.fillRect(x + w - 1.5, r * h, 2, h); g.globalAlpha = 1; x += w; } g.globalAlpha = 0.35; g.fillStyle = '#4a3020'; g.fillRect(0, r * h, W, 2); g.globalAlpha = 1; }
-    }, [ROOM.w / 14, ROOM.d / 14]);
+  _room() {
+    this.home = new THREE.Group(); this.stuff = new THREE.Group(); this.scene.add(this.home); this.home.add(this.stuff);
+    // the outside: a big plain floor, so there's no edge of the world
+    this.beyond = new THREE.Mesh(new THREE.CircleGeometry(260, 48), new THREE.MeshBasicMaterial({ color: 0xdfe5f2, toneMapped: false })); this.beyond.rotation.x = -PI / 2; this.beyond.position.y = -0.06; this.home.add(this.beyond);
+    // for robots with a map: plain squared paper, and the floor they've drawn on it by themselves
+    this.paper = new THREE.Group(); this.paper.visible = false; this.home.add(this.paper);
+    this.sheet = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), mat(0xffffff, { roughness: 0.95 })); this.sheet.rotation.x = -PI / 2; this.sheet.position.y = -0.05; this.sheet.receiveShadow = true; this.paper.add(this.sheet);
+    this.grid = new THREE.GridHelper(300, 60, 0x9aa3c7, 0xc3c9df); this.grid.position.y = -0.03; this.grid.material.transparent = true; this.grid.material.opacity = 0.55; this.paper.add(this.grid);
+    this.dock = buildDock(); this.home.add(this.dock.root);
+    // the clean stripe it leaves behind, painted on a sheet just above the floor
+    this.trailSize = 1024; this.trailCv = document.createElement('canvas'); this.trailCv.width = this.trailCv.height = this.trailSize; this.trailG = this.trailCv.getContext('2d'); this.trailTex = new THREE.CanvasTexture(this.trailCv); this.trailTex.colorSpace = THREE.SRGBColorSpace; this.trailSpan = 36;
+    this.trail = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: this.trailTex, transparent: true, depthWrite: false, opacity: 0.34, toneMapped: false })); this.trail.rotation.x = -PI / 2; this.trail.position.y = 0.11; this.trail.renderOrder = 1; this.home.add(this.trail);
+    this.kit = new Map(); this.pads = new THREE.Group(); this.stuff.add(this.pads);
   }
 
-  _room() {
-    const R = this.room = new THREE.Group(), stuff = this.stuff = new THREE.Group(); this.scene.add(R); R.add(stuff);
-    this.floor = mesh(new THREE.PlaneGeometry(ROOM.w, ROOM.d), mat(0xffffff, { roughness: 0.62 })); this.floor.rotation.x = -PI / 2; this.floor.castShadow = false; stuff.add(this.floor);
-    this.wall = mat(0xffffff, { roughness: 0.95 }); this.skirt = mat(0xffffff, { roughness: 0.6 });
-    const wall = (w, x, z, ry) => { const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = ry; const a = mesh(new THREE.BoxGeometry(w, 7, 0.4), this.wall, 0, 3.5, -0.2), b = mesh(new THREE.BoxGeometry(w, 0.8, 0.16), this.skirt, 0, 0.4, 0.06); a.castShadow = false; g.add(a, b); stuff.add(g); return g; };
-    wall(ROOM.w + 0.8, 0, -ROOM.d / 2, 0); wall(ROOM.d, -ROOM.w / 2, 0, PI / 2);
-    // the outside: a big plain floor, so there's no edge of the world
-    this.beyond = new THREE.Mesh(new THREE.CircleGeometry(90, 48), new THREE.MeshBasicMaterial({ color: 0xdfe5f2 })); this.beyond.rotation.x = -PI / 2; this.beyond.position.y = -0.06; R.add(this.beyond);
-
-    // the rug, in roombi's own stripes
-    const stripes = ['#1fa595', '#f2a81d', '#f3f1f7', '#6c7be8', '#ee6a5c', '#f3f1f7', '#1fa595', '#6c7be8', '#f2a81d'];
-    const rugTex = canvasTexture(1024, 640, (g, W, H) => { let x = 0; const w = [90, 40, 22, 160, 60, 22, 200, 70, 40]; const sum = w.reduce((a, b) => a + b); stripes.forEach((c, i) => { g.fillStyle = c; const k = w[i] / sum * W; g.fillRect(x, 0, k + 1, H); x += k; }); g.globalAlpha = 0.12; for (let y = 0; y < H; y += 4) { g.fillStyle = y % 8 ? '#fff' : '#000'; g.fillRect(0, y, W, 2); } g.globalAlpha = 0.07; for (let i = 0; i < 9000; i++) { g.fillStyle = rnd() > 0.5 ? '#fff' : '#000'; g.fillRect(rnd() * W, rnd() * H, 2, 3); } });
-    const rug = mesh(box(13, 0.09, 8, 0.4), mat(0xffffff, { map: rugTex, roughness: 1 }), -4, 0.045, 2.2); { const g = rug.geometry, p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 13 + 0.5, p.getZ(i) / 8 + 0.5); } rug.castShadow = false; stuff.add(rug);
-
-    // furniture (all of it the robot can bump into)
-    const sofa = new THREE.Group(), cloth = mat(0x6c7be8, { roughness: 1 }), cloth2 = mat(0x7f8cf0, { roughness: 1 }), wood = mat(0x9a6b44, { roughness: 0.6 });
-    sofa.add(mesh(box(11, 1.5, 4, 0.35), cloth, 0, 2.0, 0), mesh(box(11, 3, 1.1, 0.4), cloth, 0, 3.4, -1.6), mesh(box(1.2, 2.4, 4, 0.4), cloth, -5.4, 2.6, 0), mesh(box(1.2, 2.4, 4, 0.4), cloth, 5.4, 2.6, 0), mesh(box(4.7, 0.8, 3, 0.3), cloth2, -2.42, 3.0, 0.35), mesh(box(4.7, 0.8, 3, 0.3), cloth2, 2.42, 3.0, 0.35));
-    const p1 = mesh(box(1.9, 0.7, 1.9, 0.33), mat(0xf2a81d, { roughness: 1 }), -4, 4.1, -0.5); p1.rotation.set(1.15, 0.25, 0.1); const p2 = mesh(box(1.8, 0.7, 1.8, 0.33), mat(0xee6a5c, { roughness: 1 }), 3.9, 4.0, -0.4); p2.rotation.set(1.1, -0.3, -0.15); sofa.add(p1, p2);
-    for (const x of [-5, 5]) for (const z of [-1.5, 1.5]) sofa.add(mesh(new THREE.CylinderGeometry(0.16, 0.11, 1.3, 12), wood, x, 0.65, z));
-    sofa.position.set(-6.4, 0, -9.2); stuff.add(sofa);
-    const table = new THREE.Group(); table.add(mesh(new THREE.CylinderGeometry(2.3, 2.3, 0.22, 56), mat(0xf3f1f7, { roughness: 0.35 }), 0, 3, 0)); for (let i = 0; i < 3; i++) { const a = i / 3 * 2 * PI + 0.4, l = mesh(new THREE.CylinderGeometry(0.11, 0.08, 3, 12), wood, Math.cos(a) * 1.75, 1.5, Math.sin(a) * 1.75); l.rotation.set(Math.sin(a) * 0.12, 0, -Math.cos(a) * 0.12); table.add(l); }
-    const mug = mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.6, 24), mat(0xee6a5c), 0.7, 3.4, 0.3), hoop = mesh(new THREE.TorusGeometry(0.17, 0.045, 8, 20), mat(0xee6a5c), 1.0, 3.42, 0.3); const bk = mesh(box(1.5, 0.22, 1.05, 0.04), mat(0x1fa595), -0.7, 3.22, -0.2); bk.rotation.y = 0.5; table.add(mug, hoop, bk); table.position.set(-4.4, 0.05, 2.4); stuff.add(table);
-    const lampPost = new THREE.Group(); lampPost.add(mesh(new THREE.CylinderGeometry(1, 1.05, 0.18, 32), wood, 0, 0.09, 0), mesh(new THREE.CylinderGeometry(0.07, 0.07, 8.5, 10), mat(0x343a55), 0, 4.3, 0)); this.shade = mesh(new THREE.CylinderGeometry(0.85, 1.35, 1.7, 36, 1, true), mat(0xfff1d8, { side: THREE.DoubleSide, emissive: 0xffc27a, emissiveIntensity: 0 }), 0, 9, 0); this.shade.castShadow = false; lampPost.add(this.shade); lampPost.position.set(-14.6, 0, -9.6); stuff.add(lampPost);
-    const plant = new THREE.Group(); plant.add(mesh(new THREE.CylinderGeometry(1.05, 0.8, 1.7, 36), mat(0xee6a5c, { roughness: 0.8 }), 0, 0.85, 0), mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.1, 30), mat(0x4a3020, { roughness: 1 }), 0, 1.66, 0));
-    const leaf = new THREE.SphereGeometry(1, 14, 10); leaf.scale(0.42, 0.06, 1.25); leaf.translate(0, 0, 1.2); for (let i = 0; i < 17; i++) { const h = new THREE.Group(); h.rotation.y = i * 2.4; h.position.y = 1.7 + i * 0.13; const l = mesh(leaf, mat(i % 3 ? 0x2f9c74 : 0x46b98a, { roughness: 0.7 })); l.rotation.x = -0.25 - i * 0.055; h.add(l); plant.add(h); } plant.position.set(14.4, 0, -9.4); stuff.add(plant);
-    // things to steer round: [x, z, half width, half depth] or [x, z, radius]
-    this.blocks = [[-6.4, -10, 6.2, 3.2], [-14.6, -9.6, 1.1], [14.4, -9.4, 1.1], ...[0, 1, 2].map((i) => { const a = i / 3 * 2 * PI + 0.4; return [-4.4 + Math.cos(a) * 1.9, 2.4 + Math.sin(a) * 1.9, 0.12]; })];
-
-    // for robots with a map: plain squared paper instead of a made-up living room
-    this.paper = new THREE.Group(); this.paper.visible = false; R.add(this.paper);
-    this.sheet = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), mat(0xffffff, { roughness: 0.95 })); this.sheet.rotation.x = -PI / 2; this.sheet.receiveShadow = true; this.paper.add(this.sheet);
-    this.grid = new THREE.GridHelper(160, 32, 0x9aa3c7, 0xc3c9df); this.grid.position.y = 0.01; this.grid.material.transparent = true; this.grid.material.opacity = 0.55; this.paper.add(this.grid);
-
-    this.dock = buildDock(); this.dock.root.position.set(HOME.x, 0, HOME.z); R.add(this.dock.root);
-
-    // the clean stripe it leaves behind, painted on a sheet just above the floor
-    this.trailSize = 1024; this.trailCv = document.createElement('canvas'); this.trailCv.width = this.trailCv.height = this.trailSize; this.trailG = this.trailCv.getContext('2d');
-    this.trailTex = new THREE.CanvasTexture(this.trailCv); this.trailTex.colorSpace = THREE.SRGBColorSpace; this.trailSpan = 36;
-    this.trail = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: this.trailTex, transparent: true, depthWrite: false, opacity: 0.34, toneMapped: false })); this.trail.rotation.x = -PI / 2; this.trail.position.y = 0.11; this.trail.scale.set(36, 36, 1); this.trail.renderOrder = 1; R.add(this.trail);
+  /** Put this room on screen. Anything that hasn't changed stays as it is, so it's quick enough to drag things about. */
+  house(room, { quick = false } = {}) {
+    const same = this.spec && this.spec.id === room.id, sig = JSON.stringify([room.w, room.d, room.cut, room.floor, room.paint, room.doors]);
+    this.spec = room; this.drawn = room !== DEMO;
+    if (sig !== this.shellSig) { this.shellSig = sig; if (this.shell) { this.stuff.remove(this.shell.root); release(this.shell.root); } this.shell = buildShell(room); this.stuff.add(this.shell.root); this._light(); }
+    const keep = new Set();
+    for (const t of room.things) this._own(`t${t.id}`, JSON.stringify([t.kind, t.w, t.d, t.tone, t.under]), () => buildThing(t), { type: 'thing', id: t.id, flat: KIND[t.kind].pass === 'flat' }, keep, (g) => { g.position.set(t.x / 10, KIND[t.kind].pass === 'flat' ? 0.012 * (room.things.indexOf(t) + 1) : 0, t.z / 10); g.rotation.y = t.turn * PI / 2; });
+    for (const m of room.marks) this._own(`m${m.id}`, JSON.stringify([m.kind, m.r]), () => buildMark(m), { type: 'mark', id: m.id }, keep, (g) => g.position.set(m.x / 10, 0, m.z / 10));
+    for (const [k, o] of this.kit) if (!keep.has(k)) { this.stuff.remove(o.g); release(o.g); this.kit.delete(k); }
+    const lamp = room.things.find((t) => t.kind === 'lamp'); this.lampAt = lamp ? V(lamp.x / 10, 8.6, lamp.z / 10) : V(0, 13, 0); this.shades = [...this.kit.values()].map((o) => o.g.userData.shade).filter(Boolean);
+    const o = room.dock && onWall(room, room.dock.x, room.dock.z, DOCK); this.dockSpot = o ? { x: o.x / 10 + Math.sin(o.a) * 0.75, z: o.z / 10 + Math.cos(o.a) * 0.75, a: o.a } : null;
+    if (!quick) {
+      this.ground = new Ground(room); if (!this.drive) this.drive = new Drive(this.ground); else if (!this.paper.visible) { if (same) { this.drive.g = this.ground; this.drive.part = this.ground.main; if (this.ground.home && (this.now.docked || this.editing)) this.drive.dock(); else this.drive.put(this.drive.x, this.drive.z); } else { this.drive.enter(this.ground); this.fresh = true; } }
+      if (this.missed) { this.stuff.remove(this.missed); release(this.missed); this.missed = null; } if (this.editing && this.ground.missed.length) { this.missed = buildMissed(this.ground); this.stuff.add(this.missed); }
+      this._scatter(); if (!same) this._wipe(); this._size();
+    }
+    for (const x of this.kit.values()) { x.box = new THREE.Box3().setFromObject(x.g); }
+    this._where(); this._frameSel(); this._night(); this.wake();
+  }
+  _own(key, sig, build, ref, keep, put) { keep.add(key); let o = this.kit.get(key); if (!o || o.sig !== sig) { if (o) { this.stuff.remove(o.g); release(o.g); } o = { sig, g: build(), ref, fade: 1 }; o.g.userData.ref = ref; this.kit.set(key, o); this.stuff.add(o.g); } put(o.g); }
+  /** Show the right things for this robot in this room. */
+  _where() {
+    const map = !!(this.features.position && this.now.pose), paper = map && !(this.drawn && this.spec.dock) && !this.editing;
+    if (paper !== this.paper.visible) { this.paper.visible = paper; this.stuff.visible = !paper; this.drive.enter(paper ? OPEN : this.ground); this.fresh = true; this._size(); this._wipe(); }
+    this.mapped = map; this.gone = !paper && (this.away || (!this.dockSpot && (this.now.docked || this.now.doing === 'offline' || this.now.doing === 'unplugged')));
+    const k = paper ? OPEN.dock : this.dockSpot; this.dock.root.visible = !!k; if (k) { this.dock.root.position.set(k.x, 0, k.z); this.dock.root.rotation.y = k.a; }
+    this.face = k ? k.a : 0;
+    for (const x of [this.specks, ...this.fluffs.map((f) => f.s)]) x.visible = !this.editing; this.trail.visible = !this.editing; this.pads.visible = !!this.editing;
+  }
+  /** Fit the light and the picture to the size of the room. */
+  _size() {
+    const w = this.paper.visible ? Math.max(30, this.wide || 0) : this.spec.w / 10, d = this.paper.visible ? Math.max(30, this.wide || 0) : this.spec.d / 10, far = Math.hypot(w, d) / 2 + 3, c = this.sun.shadow.camera;
+    this.sun.position.set(-12, 22, 10).multiplyScalar(far / 14); c.left = -far; c.right = far; c.top = far; c.bottom = -far; c.near = 0.5; c.far = far * 5; c.updateProjectionMatrix();
+    this.trailSpan = this.paper.visible ? Math.max(160, w * 1.3) : Math.max(w, d) + 2; this.trail.scale.set(this.trailSpan, this.trailSpan, 1);
+  }
+  /** The floor a robot with a map has been over: 'x,y x,y ...' in squares of 20 cm from its dock. */
+  seen(text) {
+    const keys = text ? text.split(' ') : []; if (this.tiles) { this.paper.remove(this.tiles); release(this.tiles); }
+    this.seenKeys = keys; this.tiles = buildSeen(keys, this.night); this.tiles.position.set(0, 0, OUT); this.paper.add(this.tiles);
+    const p = keys.map((k) => k.split(',').map(Number)); this.reach = p.length ? { x0: Math.min(...p.map((q) => q[1])) * 2 - 1, x1: Math.max(...p.map((q) => q[1])) * 2 + 1, z0: Math.min(...p.map((q) => q[0])) * 2 + OUT - 1, z1: Math.max(...p.map((q) => q[0])) * 2 + OUT + 1 } : null;
+    const r = this.reach; this.wide = r ? 2 * Math.max(-r.x0, r.x1, -r.z0, r.z1) : 0; this._size(); this.wake();
   }
 
   _robot() {
@@ -123,17 +129,22 @@ export class Stage {
     this.ripples = [0, 1, 2, 3].map(() => { const r = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 56), new THREE.MeshBasicMaterial({ color: 0xf2a81d, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false })); r.rotation.x = -PI / 2; r.visible = false; this.bot.root.add(r); return r; });
   }
 
-  _dust() {
-    const n = this.dustN = 420, g = new THREE.DodecahedronGeometry(0.055, 0), m = mat(0x7d7488, { roughness: 1 });
-    this.specks = new THREE.InstancedMesh(g, m, n); this.specks.castShadow = false; this.stuff.add(this.specks); this.dustAt = []; const o = this.o = new THREE.Object3D();
-    for (let i = 0; i < n; i++) { let x, z, tries = 0; do { const heap = i % 3 === 0; x = heap ? 3 + (rnd() + rnd() - 1) * 7 : (rnd() - 0.5) * (ROOM.w - 1.5); z = heap ? 5 + (rnd() + rnd() - 1) * 5 : (rnd() - 0.5) * (ROOM.d - 1.5); } while (this._hits(x, z, 0.1) && ++tries < 9); this.dustAt.push({ x, z, s: 0.5 + rnd() * 1.1, full: 0.5 + rnd() * 1.1, back: 0 }); o.position.set(x, 0.12, z); o.rotation.set(rnd() * 6, rnd() * 6, 0); o.scale.setScalar(this.dustAt[i].s); o.updateMatrix(); this.specks.setMatrixAt(i, o.matrix); }
+  _dust() { this.dustMax = 1300; this.specks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.055, 0), mat(0x7d7488, { roughness: 1 }), this.dustMax); this.specks.castShadow = false; this.specks.frustumCulled = false; this.stuff.add(this.specks); this.dustAt = []; this.o = new THREE.Object3D(); }
+  /** Dust everywhere, more of it round the dirty spots, and the bunnies somewhere with space to hop. */
+  _scatter() {
+    const g = this.ground, spots = this.spec.marks.filter((m) => m.kind === 'spot'), n = this.dustN = Math.min(this.dustMax, Math.round(g.floor * 0.42) + spots.length * 45), o = this.o; this.specks.count = n; this.dustAt = [];
+    const hx = (rnd() - 0.5) * g.w * 0.4, hz = (rnd() - 0.2) * g.d * 0.4;
+    for (let i = 0; i < n; i++) { let x, z, tries = 0; const spot = i < spots.length * 45 ? spots[i % spots.length] : null, heap = i % 4 === 0; do { x = spot ? spot.x / 10 + (rnd() + rnd() - 1) * 3 : heap ? hx + (rnd() + rnd() - 1) * 7 : (rnd() - 0.5) * (g.w - 0.6); z = spot ? spot.z / 10 + (rnd() + rnd() - 1) * 3 : heap ? hz + (rnd() + rnd() - 1) * 6 : (rnd() - 0.5) * (g.d - 0.6); } while (g.hits(x, z, 0.1) && ++tries < 12); const s = tries > 11 ? 0 : 0.5 + rnd() * 1.1; this.dustAt.push({ x, z, s, full: s, back: Infinity }); o.position.set(x, 0.12, z); o.rotation.set(rnd() * 6, rnd() * 6, 0); o.scale.setScalar(Math.max(0.0001, s)); o.updateMatrix(); this.specks.setMatrixAt(i, o.matrix); }
+    this.specks.instanceMatrix.needsUpdate = true;
+    const open = []; for (let k = 0; k < g.free.length; k += 7) if (g.free[k] && g.part[k] === g.main) { const [x, z] = g.mid(k); if (!g.home || Math.hypot(x - g.home.x, z - g.home.z) > 6) open.push([x, z]); }
+    this.fluffs.forEach((b, i) => { const p = open.length ? open[Math.floor((i + 0.5) / 3 * open.length)] : [0, 0]; Object.assign(b, { x: p[0], z: p[1], home: p, gone: i === 2 && g.floor < 700 ? Infinity : 0, hop: 0 }); b.s.position.set(b.x, 0.06, b.z); b.s.visible = !b.gone; });
   }
 
   _bunnies() {
-    this.fluffs = [[1.5, -8], [12, 6], [-13, 6.5]].map(([x, z], i) => {
+    this.fluffs = [0, 1, 2].map((i) => {
       const cv = document.createElement('canvas'), t = new THREE.CanvasTexture(paint(cv, 'happy')); t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace;
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, alphaTest: 0.5 })); const k = i ? 0.95 : 1.35; s.scale.set(k, k * 14 / 16, 1); s.center.set(0.5, 0); s.position.set(x, 0.06, z); this.stuff.add(s);
-      return { s, t, cv, x, z, home: [x, z], pose: 'happy', hop: 0, vx: 0, vz: 0, gone: 0, k };
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, alphaTest: 0.5 })), k = i ? 0.95 : 1.35; s.scale.set(k, k * 14 / 16, 1); s.center.set(0.5, 0); this.stuff.add(s);
+      return { s, t, cv, x: 0, z: 0, home: [0, 0], pose: 'happy', hop: 0, vx: 0, vz: 0, gone: 0, k };
     });
   }
   _pose(b, pose) { if (b.pose !== pose) { b.pose = pose; paint(b.cv, pose); b.t.needsUpdate = true; } }
@@ -142,59 +153,115 @@ export class Stage {
   _hands() {
     const c = this.canvas, down = new Map(); let moved = 0, pinch = 0;
     c.style.touchAction = 'none';
-    c.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); down.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; pinch = 0; });
+    c.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); down.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; pinch = 0; if (this.editing) { if (down.size === 1) this._grab(e); else this._drop(); } });
     c.addEventListener('pointermove', (e) => {
-      const p = down.get(e.pointerId); if (!p) return;
+      const p = down.get(e.pointerId); if (!p) { if (this.editing && e.pointerType === 'mouse') c.style.cursor = this._under(e) ? 'grab' : ''; return; }
       const dx = e.clientX - p[0], dy = e.clientY - p[1]; moved += Math.abs(dx) + Math.abs(dy); down.set(e.pointerId, [e.clientX, e.clientY]);
       if (down.size === 2) { const [a, b] = [...down.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) this._zoom(pinch / d); pinch = d; return; }
+      if (this.editing) { if (this.held && moved > 3) { const f = this._floor(e, this.held.y); if (f) this.editing.move(this.held.ref, f.x * 10 + this.held.dx, f.z * 10 + this.held.dz, false); } return; }
       this.cam.off[0] -= dx * 0.006; this.cam.off[1] = clamp(this.cam.off[1] - dy * 0.005, -1.2, 1.2); this.touched = performance.now();
     });
-    const up = (e) => { if (down.has(e.pointerId) && moved < 6 && e.type === 'pointerup') this._pick(e); down.delete(e.pointerId); pinch = 0; };
+    const up = (e) => { if (down.has(e.pointerId)) { if (this.editing) this._drop(); else if (moved < 6 && e.type === 'pointerup') this._pick(e); } down.delete(e.pointerId); pinch = 0; };
     c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
     c.addEventListener('wheel', (e) => { e.preventDefault(); this._zoom(Math.exp(clamp(e.deltaY, -120, 120) * 0.0016)); }, { passive: false });
   }
-  _zoom(k) { this.cam.off[2] = clamp(this.cam.off[2] * k, 0.45, 2.4); this.touched = performance.now(); }
+  _zoom(k) { this.cam.off[2] = clamp(this.cam.off[2] * k, 0.35, 2.4); this.touched = performance.now(); this.wake(); }
+  _ray(e) { const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera({ x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1 }, this.camera); return ray; }
+  _floor(e, y = 0) { return this._ray(e).ray.intersectPlane(new THREE.Plane(V(0, 1, 0), -y), V(0, 0, 0)); }
   _pick(e) {
-    const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera({ x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1 }, this.camera);
-    const hit = ray.intersectObjects([this.holder, this.dock.root], true).find((h) => h.object.userData.part && h.object.visible);
+    if (this.aimed) { const f = this._floor(e); if (f) this.aimed(f.x * 10, f.z * 10); return; }
+    const hit = this._ray(e).intersectObjects([...(this.gone ? [] : [this.holder]), this.dock.root], true).find((h) => h.object.userData.part && h.object.visible);
     if (hit) this.onPick(hit.object.userData.part);
   }
+
+  // ── drawing a room ──
+  /** Start (or stop) moving things about. move(ref, x, z, done) and pick(ref) say what your finger did. */
+  edit(hands) {
+    const on = !!hands; if (on !== !!this.editing) { this.editing = hands || null; this.held = null; this.sel = null; if (on) this.view('edit'); else { this.canvas.style.cursor = ''; this.view('room'); } if (this.spec) this.house(this.spec); } else if (on) this.editing = hands;
+  }
+  _under(e) { for (const h of this._ray(e).intersectObjects([this.pads, ...[...this.kit.values()].map((o) => o.g), this.dock.root], true)) { let o = h.object; while (o && !o.userData.ref) o = o.parent; if (o || h.object.userData.part === 'dock') return { ref: o ? o.userData.ref : { type: 'dock' }, y: h.point.y, p: h.point }; } return null; }
+  _grab(e) {
+    const h = this._under(e); if (!h) { this.editing.pick(null); return; }
+    const r = this.spec, at = h.ref.type === 'thing' ? r.things.find((t) => t.id === h.ref.id) : h.ref.type === 'mark' ? r.marks.find((t) => t.id === h.ref.id) : h.ref.type === 'door' ? r.doors[h.ref.id] : h.ref.type === 'grip' ? { x: this.grip.position.x * 10, z: this.grip.position.z * 10 } : r.dock; if (!at) return;
+    this.held = { ref: h.ref, y: h.y, dx: at.x - h.p.x * 10, dz: at.z - h.p.z * 10 }; if (h.ref.type !== 'grip') this.editing.pick(h.ref); this.canvas.style.cursor = 'grabbing';
+  }
+  _drop() { if (!this.held) return; const ref = this.held.ref; this.held = null; this.canvas.style.cursor = ''; this.editing.move(ref, null, null, true); }
+  /** Draw a frame round the thing you've picked. */
+  select(ref) { this.sel = ref; this._frameSel(); this.wake(); }
+  _frameSel() {
+    release(this.pads); this.pads.clear(); if (!this.editing || !this.spec) return;
+    const r = this.spec, iris = new THREE.MeshBasicMaterial({ color: 0x4a59d6, toneMapped: false, depthTest: false, transparent: true }), S = this.sel, k = 0.24, flat = (w, d, x, z, m = iris) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), m); b.position.set(x, 0.2, z); b.renderOrder = 8; return b; };
+    r.doors.forEach((p, i) => { const o = onWall(r, p.x, p.z, DOOR); if (!o) return; const g = new THREE.Group(), on = S && S.type === 'door' && S.id === i; g.position.set(o.x / 10, 0, o.z / 10); g.rotation.y = o.a; g.userData.ref = { type: 'door', id: i }; const a = new THREE.Shape(); a.moveTo(0, -0.8); a.lineTo(1.2, 0.6); a.lineTo(-1.2, 0.6); const t = new THREE.Mesh(new THREE.ShapeGeometry(a), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); t.rotation.x = -PI / 2; t.position.set(0, 0.32, 1.4); g.add(flat(DOOR / 5 - 0.6, 2.4, 0, 1.4, new THREE.MeshBasicMaterial({ color: on ? 0x4a59d6 : 0x0f7d70, toneMapped: false })), t); this.pads.add(g); });
+    const T = S && (S.type === 'thing' ? r.things.find((t) => t.id === S.id) : S.type === 'mark' ? r.marks.find((t) => t.id === S.id) : S.type === 'dock' && this.dockSpot ? { x: this.dockSpot.x * 10, z: this.dockSpot.z * 10 } : null); if (!T) return;
+    const [hw, hd] = S.type === 'thing' ? half(T).map((v) => v / 10 + 0.35) : S.type === 'mark' ? Array(2).fill(T.kind === 'keep' ? T.r / 10 + 0.3 : 3.2) : [1.9, 1.9], g = new THREE.Group(); g.position.set(T.x / 10, 0, T.z / 10);
+    g.add(flat(hw * 2 + k, k, 0, -hd), flat(hw * 2 + k, k, 0, hd), flat(k, hd * 2, -hw, 0), flat(k, hd * 2, hw, 0)); this.pads.add(g);
+    if (S.type === 'thing' || (S.type === 'mark' && T.kind === 'keep')) { const b = this.grip = new THREE.Group(); b.position.set(T.x / 10 + hw, 0, T.z / 10 + hd); b.userData.ref = { type: 'grip', id: S.id, of: S.type }; const ball = (r0, m, y) => { const q = new THREE.Mesh(new THREE.CylinderGeometry(r0, r0, 0.1, 28), m); q.position.y = y; q.renderOrder = r0 > 1 ? 9 : 10; return q; }; b.add(ball(1.05, iris, 0.3), ball(0.62, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, depthTest: false, transparent: true }), 0.36)); this.pads.add(b); b.position.y = 0; }
+  }
+  /** The next tap on the floor goes to this function. null: back to normal. */
+  aim(fn) { this.aimed = fn; this.canvas.style.cursor = fn ? 'crosshair' : ''; }
+  /** You've seen it: it's here. */
+  place(x, z) { this.drive.put(x / 10, z / 10); this.lastDot = null; this.wake(); }
+
+  /** Small pictures for the lists: one thing, or a whole room. → addresses for <img> */
+  snaps(jobs, w, h) {
+    const R = this.renderer, scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(26, w / h, 0.5, 400), size = R.getSize(new THREE.Vector2()), ratio = R.getPixelRatio(), out = [];
+    const sun = new THREE.DirectionalLight(0xfff3dd, this.night ? 1.5 : 2.5); sun.position.set(-10, 24, 14); scene.add(new THREE.HemisphereLight(0xffffff, 0xb9a48c, this.night ? 1 : 1.2), sun); scene.environment = this.scene.environment; scene.environmentIntensity = 0.4;
+    R.setPixelRatio(1); R.setSize(w, h, false); R.setClearColor(0, 0);
+    for (const job of jobs) {
+      const g = new THREE.Group(); let th = 0.55, ph = 0.95;
+      if (job.kind) g.add(buildThing({ ...KIND[job.kind], kind: job.kind, ...job })); else { const s = buildShell(job); s.floor.material.map = floorPicture(job.floor, false); g.add(s.root); for (const t of job.things) { const b = buildThing(t); b.position.set(t.x / 10, 0, t.z / 10); b.rotation.y = t.turn * PI / 2; g.add(b); } for (const m of job.marks) if (m.kind !== 'stuck') { const b = buildMark(m); b.position.set(m.x / 10, 0, m.z / 10); g.add(b); } const o = job.dock && onWall(job, job.dock.x, job.dock.z, DOCK); if (o) { const k = buildDock().root; k.position.set(o.x / 10 + Math.sin(o.a) * 0.75, 0, o.z / 10 + Math.cos(o.a) * 0.75); k.rotation.y = o.a; k.scale.setScalar(1.5); g.add(k); } th = 0.5; ph = 0.8; this._cutaway(s, th, ph); }
+      scene.add(g); g.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(g), at = b.getCenter(V(0, 0, 0)), r = this._fit(b, at, th, ph, Math.tan(13 * PI / 180) * w / h, Math.tan(13 * PI / 180)) * 1.04; cam.position.set(at.x + Math.sin(th) * Math.sin(ph) * r, at.y + Math.cos(ph) * r, at.z + Math.cos(th) * Math.sin(ph) * r); cam.lookAt(at);
+      R.render(scene, cam); out.push(this.canvas.toDataURL('image/png')); scene.remove(g); release(g);
+    }
+    R.setPixelRatio(ratio); R.setSize(size.x, size.y, false); R.render(this.scene, this.camera); return out;
+  }
+  /** How far away the camera has to be to see all of a box from this direction. */
+  _fit(b, at, th, ph, tx, ty) {
+    const s = Math.sin(ph), dir = V(Math.sin(th) * s, Math.cos(ph), Math.cos(th) * s), right = V(Math.cos(th), 0, -Math.sin(th)), up = dir.clone().cross(right), p = V(0, 0, 0); let r = 1;
+    for (let i = 0; i < 8; i++) { p.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(at); const f = p.dot(dir); r = Math.max(r, Math.abs(p.dot(right)) / tx + f, Math.abs(p.dot(up)) / ty + f); } return r;
+  }
+  /** Fold down the walls that are between you and the room. */
+  _cutaway(shell, th, ph, cam) { for (const w of shell.walls) { const on = cam ? (cam.x - w.x) * w.n[0] + (cam.z - w.z) * w.n[1] > -0.2 : Math.sin(th) * w.n[0] + Math.cos(th) * w.n[1] > 0; w.tall.visible = on; w.stub.visible = !on; } }
 
   // ── what the app tells it ──
   theme(name) {
     const L = LOOK[name] || LOOK.light; this.night = name === 'dark';
     this.scene.background = new THREE.Color(L.sky); this.scene.fog = new THREE.Fog(L.sky, 38, 78); this.beyond.material.color.set(L.sky);
-    this.wall.color.set(L.wall); this.skirt.color.set(L.skirt); this.sun.color.set(L.sun); this.sun.intensity = L.sunI; this.hemi.color.set(L.hemi); this.hemi.groundColor.set(L.ground); this.hemi.intensity = L.hemiI; this.fill.intensity = this.night ? 0.35 : 0.5;
-    this.lamp.intensity = L.lamp; this.shade.material.emissiveIntensity = this.night ? 1.1 : 0; this.scene.environmentIntensity = this.night ? 0.3 : 0.45;
-    if (this.floor.material.map) this.floor.material.map.dispose(); this.floor.material.map = this._wood(L.wood); this.floor.material.needsUpdate = true;
-    this.sheet.material.color.set(this.night ? 0x20253a : 0xf4f5fb); this.wake();
+    this.sun.color.set(L.sun); this.sun.intensity = L.sunI; this.hemi.color.set(L.hemi); this.hemi.groundColor.set(L.ground); this.hemi.intensity = L.hemiI; this.fill.intensity = this.night ? 0.35 : 0.5; this.scene.environmentIntensity = this.night ? 0.3 : 0.45;
+    this.sheet.material.color.set(this.night ? 0x20253a : 0xf4f5fb); if (this.seenKeys) this.seen(this.seenKeys.join(' ')); this._light(); this._night(); this.wake();
   }
+  _light() { if (!this.shell) return; const m = this.shell.floor.material; m.map = floorPicture(this.spec.floor, this.night); m.needsUpdate = true; const p = this.shell.paint; p.userData.day = p.userData.day || p.color.clone(); p.color.copy(p.userData.day); if (this.night) p.color.lerp(new THREE.Color(0x2c3466), 0.78); this.shell.skirt.color.set(this.night ? 0x4a527f : 0xffffff); this.shell.cap.color.set(this.night ? 0x565f92 : 0xffffff); }
+  _night() { if (!this.spec) return; const far = Math.hypot(this.spec.w, this.spec.d) / 540, lit = (this.shades || []).length > 0; this.lamp.position.copy(this.lampAt || V(0, 13, 0)); this.lamp.intensity = this.night ? (lit ? 70 : 45) * Math.max(1, far) : 0; for (const s of this.shades || []) s.material.emissiveIntensity = this.night ? 1.1 : 0; }
 
-  /** The robot's latest news. */
-  set(now, features = {}, who = '') {
-    const was = this.now, map = !!(features.position && now.pose);
-    if (who !== this.who) { this.who = who; this.fresh = true; this._wipe(); }
-    this.now = now; this.features = features;
-    if (map !== this.mapped) { this.mapped = map; this.stuff.visible = !map; this.paper.visible = map; this._wipe(); this.fresh = true; }
-    const S = this.sim;
-    if (this.fresh && now.doing !== 'offline') { // just opened: put it somewhere believable straight away
-      this.fresh = false;
-      if (now.docked || now.doing === 'unplugged') Object.assign(S, { x: HOME.x, z: HOME.z + OUT, a: 0, v: 0, plan: null }); else if (!map) Object.assign(S, { x: 5, z: 3, a: 2.2, v: 0, plan: null });
-      this.cam.at.set(S.x, 0.5, S.z);
+  /**
+   * The robot's latest news. away: it's in another room than the one on screen.
+   * shut: the doors are shut for a clean. mark: the place it's working on.
+   */
+  set(now, features = {}, who = '', { away = false, shut = false, mark = null } = {}) {
+    const was = this.now; if (who !== this.who) { this.who = who; this.fresh = true; }
+    Object.assign(this, { now, features, away, shut, mark }); this._where();
+    const D = this.drive;
+    if (this.fresh && now.doing !== 'offline' && !this.gone) { // just opened: put it somewhere believable straight away
+      this.fresh = false; this._wipe();
+      if (now.docked || now.doing === 'unplugged' || !['cleaning', 'spot', 'homing', 'paused', 'stuck', 'stopped'].includes(now.doing)) D.enter(D.g); else if (!this.mapped) this._catchUp(now.doing === 'stopped' ? 2 : now.minutes || 0.3);
+      if (this.mode !== 'edit') this.cam.at.set(D.x, 0.5, D.z);
     }
-    if (now.moving && !was.moving && was.docked) { S.plan = null; if (now.doing !== 'homing') { this._wipe(); S.leave = 1.1; } }
-    if (now.doing !== was.doing) S.plan = null;
+    if (now.moving && !was.moving && was.docked) { D.plan = null; if (now.doing !== 'homing') { this._wipe(); if (D.atHome) D.leave = 1.1; } }
+    if (now.doing === 'spot' && was.doing !== 'spot' && mark) { const m = this.spec.marks.find((x) => x.id === mark); if (m) D.put(m.x / 10, m.z / 10); }
+    if (now.doing !== was.doing) D.plan = null;
     this.trouble = now.error ? now.error.part : null;
     this._paintParts(); this.wake();
   }
-  view(mode) { this.mode = mode; this.part = null; this.cam.off = [0, 0, 1]; this._paintParts(); this.wake(); }
+  /** It was already cleaning when you opened this: go over the floor for the minutes you missed. */
+  _catchUp(minutes) { const D = this.drive, dt = 1 / 14, n = Math.round(Math.min(minutes, 45) * 60 / dt); D.enter(D.g); if (D.g.home) D.leave = 1.1; for (let i = 0; i < n; i++) { D.wander(dt); if (i % 5 === 0) { this._stripe(); this._sweep(0.36, true); } } this.trailTex.needsUpdate = true; this.specks.instanceMatrix.needsUpdate = true; }
+  view(mode) { if (this.editing) mode = 'edit'; this.mode = mode; this.part = null; this.cam.off = [0, 0, 1]; this._paintParts(); this.wake(); }
   /** Pick the robot up and point at one part. */
   focus(part, kind = 'tip') { this.part = part && SHOW[part] ? part : null; this.partKind = kind; this.cam.off = [0, 0, 1]; this._paintParts(); this.wake(); }
   /** Make some buttons ripple: ['house', 'target'] */
   buttons(list) { this.press = list || []; this._paintParts(); this.wake(); }
   beep() { this.beeping = 2.4; this.wake(); }
-  /** Leave room for the panel: how much of the picture (0 to 1) is covered on the right, and at the bottom. */
-  room_(right, bottom) { this.pad = [right, bottom]; this.resize(); }
+  /** Leave room for the panels: how much of the picture (0 to 1) is covered on the right, at the bottom and at the top. */
+  room_(right, bottom, over = 0) { this.pad = [right, bottom, over]; this.resize(); }
 
   _paintParts() {
     for (const [m, own] of this.own) m.material = own;
@@ -203,68 +270,41 @@ export class Stage {
     if (this.part && this.part !== 'buttons' && P[this.part]) put(this.part, this.partKind === 'hot' || this.part === this.trouble ? this.hot : this.tip);
     for (const b of this.press) put(b, this.tip);
   }
-  _wipe() { this.trailG.clearRect(0, 0, this.trailSize, this.trailSize); this.trailTex.needsUpdate = true; this.lastDot = null; const span = this.mapped ? 160 : 36; this.trailSpan = span; this.trail.scale.set(span, span, 1); }
+  _wipe() { this.trailG.clearRect(0, 0, this.trailSize, this.trailSize); this.trailTex.needsUpdate = true; this.lastDot = null; }
 
   // ── living ──
-  _hits(x, z, r) {
-    if (Math.abs(x) > ROOM.w / 2 - r || Math.abs(z) > ROOM.d / 2 - r) return true;
-    for (const b of this.blocks) { if (b.length === 4) { if (Math.abs(x - b[0]) < b[2] + r && Math.abs(z - b[1]) < b[3] + r) return true; } else if (Math.hypot(x - b[0], z - b[1]) < b[2] + r) return true; }
-    return Math.abs(x - HOME.x) < 0.9 + r && z < HOME.z + 1.3 + r - 1;
-  }
-  _to(x, z, dt, speed, reach = 0.25) { // drive towards a spot, turning first
-    const S = this.sim, d = Math.hypot(x - S.x, z - S.z); if (d < reach) return true;
-    const t = turn(S.a, Math.atan2(x - S.x, z - S.z)); S.a += clamp(t, -2.6 * dt, 2.6 * dt); S.v = Math.abs(t) > 0.5 ? 0 : speed; const k = Math.min(d, S.v * dt); S.x += Math.sin(S.a) * k; S.z += Math.cos(S.a) * k; return false;
-  }
   _drive(dt) {
-    const S = this.sim, n = this.now; S.t += dt; S.bump = Math.max(0, S.bump - dt * 4);
-    if (this.mapped) { // it told us where it is
-      const p = n.pose, x = HOME.x + p.y / 10, z = HOME.z + OUT + p.x / 10, a = p.a * PI / 180, k = Math.min(1, dt * 2.5);
-      if (Math.hypot(x - S.x, z - S.z) > 25) { S.x = x; S.z = z; this.lastDot = null; } S.v = n.moving ? 2 : 0; S.x += (x - S.x) * k; S.z += (z - S.z) * k; S.a += turn(S.a, a) * k; return;
-    }
-    if (n.docked || n.doing === 'unplugged') { const hx = HOME.x, hz = HOME.z + OUT; if (Math.hypot(S.x - hx, S.z - hz) > 0.02 || Math.abs(turn(S.a, 0)) > 0.02) this._goHome(dt); else S.v = 0; return; }
-    if (!n.moving) { S.v = 0; return; }
-    if (n.doing === 'homing') return this._goHome(dt, true);
-    if (S.leave > 0) { S.leave -= dt; S.v = 2; S.z += 2.4 * dt; return; } // back out of the dock... it faces out here, so forwards
-    if (n.doing === 'spot') { const w = S.t * 1.1, r = 0.6 + 2 * Math.abs(((S.t / 22) % 2) - 1); S.plan = S.plan || { x: S.x, z: S.z }; const c = S.plan; this._to(c.x + Math.cos(w * 1.5 / r) * r, c.z + Math.sin(w * 1.5 / r) * r, dt, 2.4, 0.05); return; }
-    // wander like one without a map does: straight, bump, turn, go again, with a spiral now and then
-    const P = S.plan = S.plan || { kind: 'spiral', t: 0 };
-    P.t += dt;
-    if (P.kind === 'turn') { const k = clamp(P.by, -2.4 * dt, 2.4 * dt); S.a += k; P.by -= k; S.v = 0; if (Math.abs(P.by) < 0.01) S.plan = { kind: Math.random() < 0.1 ? 'spiral' : 'go', t: 0, bend: (Math.random() - 0.5) * 0.12 }; return; }
-    const v = S.v = 2.7; if (P.kind === 'spiral') { S.a += v / (0.8 + P.t * 0.42) * dt; if (P.t > 9) S.plan = { kind: 'go', t: 0, bend: 0 }; } else S.a += P.bend * dt;
-    const nx = S.x + Math.sin(S.a) * v * dt, nz = S.z + Math.cos(S.a) * v * dt;
-    if (this._hits(nx, nz, 1.76)) { S.bump = 1; if (this._hits(S.x, S.z, 1.5)) { S.x += (4 - S.x) * dt; S.z += (4 - S.z) * dt; } S.plan = { kind: 'turn', t: 0, by: (Math.random() < 0.7 ? 1 : -1) * (0.7 + Math.random() * 1.9) }; } else { S.x = nx; S.z = nz; }
+    const D = this.drive, n = this.now; if (this.gone) { D.v = 0; return; }
+    if (this.mapped && !this.editing && n.pose) { if (D.told(n.pose, dt, n.moving)) this.lastDot = null; return; }
+    if (n.docked || n.doing === 'unplugged') { if (D.g.home && (!D.atHome || Math.abs(turn(D.a, D.g.dock.a)) > 0.02)) D.goHome(dt); else D.v = 0; return; }
+    if (!n.moving) { D.v = 0; return; }
+    if (n.doing === 'homing') D.goHome(dt, true); else if (n.doing === 'spot') D.spot(dt); else D.wander(dt);
   }
-  _goHome(dt, slow) {
-    const S = this.sim, speed = slow ? 2.4 : 5; let P = S.plan;
-    if (!P || P.kind !== 'home') { const way = []; if (S.x < -1 && S.z < 6.5) way.push([Math.min(S.x, -1), 7.6], [2, 7.6]); if (Math.hypot(S.x - HOME.x, S.z - HOME.z - OUT) > 0.4) way.push([HOME.x, HOME.z + 7]); P = S.plan = { kind: 'home', way, i: 0 }; }
-    if (P.i < P.way.length) { if (this._to(...P.way[P.i], dt, speed, 0.3)) P.i++; return; }
-    if (!P.square) { const x = turn(S.a, PI); if (P.way.length && Math.abs(x) > 0.03) { S.a += clamp(x, -2.4 * dt, 2.4 * dt); S.v = 0; return; } P.square = true; }
-    const tx = HOME.x, tz = HOME.z + OUT, d = Math.hypot(S.x - tx, S.z - tz); const k = Math.min(1, speed * 0.6 * dt / Math.max(d, 0.001)); S.x += (tx - S.x) * k; S.z += (tz - S.z) * k; S.v = d > 0.02 ? 1.2 : 0;
-    if (d < 0.02 && !slow) S.a += turn(S.a, S.a > PI / 2 || S.a < -PI / 2 ? PI : 0) * Math.min(1, dt * 6);
-    if (d < 0.02 && Math.abs(Math.abs(turn(0, S.a)) - PI) < 0.05) S.a = 0; // it drives in nose first; show it turned so you can read the buttons
+  /** Paint the stripe behind it. */
+  _stripe() {
+    const D = this.drive, k = this.trailSize / this.trailSpan, x = this.trailSize / 2 + D.x * k, y = this.trailSize / 2 + D.z * k, g = this.trailG;
+    if (!this.lastDot) { this.lastDot = [x, y]; return; } if (Math.hypot(x - this.lastDot[0], y - this.lastDot[1]) < 0.18 * k) return;
+    g.strokeStyle = this.night ? '#7fe0d2' : '#ffffff'; g.lineWidth = 2.9 * k; g.lineCap = 'round'; g.beginPath(); g.moveTo(...this.lastDot); g.lineTo(x, y); g.stroke(); this.trailTex.needsUpdate = true; this.lastDot = [x, y];
   }
-
-  _clean(dt) {
-    const S = this.sim, n = this.now, working = n.doing === 'cleaning' || n.doing === 'spot';
-    if (working && S.v > 0.1 && (!S.leave || S.leave <= 0)) { // paint the stripe
-      const k = this.trailSize / this.trailSpan, cx = this.mapped ? HOME.x : 0, cz = this.mapped ? HOME.z : 0, x = this.trailSize / 2 + (S.x - cx) * k, y = this.trailSize / 2 + (S.z - cz) * k, g = this.trailG;
-      if (this.lastDot && Math.hypot(x - this.lastDot[0], y - this.lastDot[1]) > (this.mapped ? 1.5 : 5)) { g.strokeStyle = this.night ? '#7fe0d2' : '#ffffff'; g.lineWidth = 2.9 * k; g.lineCap = 'round'; g.beginPath(); g.moveTo(...this.lastDot); g.lineTo(x, y); g.stroke(); this.trailTex.needsUpdate = true; this.lastDot = [x, y]; } else if (!this.lastDot) this.lastDot = [x, y];
-      if (this.mapped) this.trail.position.set(HOME.x, 0.02, HOME.z); else this.trail.position.set(0, 0.11, 0);
-    }
-    if (this.mapped) return;
-    let changed = false; const o = this.o;
-    for (let i = 0; i < this.dustN; i++) { const d = this.dustAt[i], near = working && Math.hypot(d.x - S.x, d.z - S.z); if (near !== false && near < 1.9 && d.s > 0) { if (near < 1.1) { d.s = 0; d.back = 60 + rnd() * 240; this.full = Math.min(1, (this.full || 0.15) + 0.0012); } else { d.x += (S.x - d.x) * dt * 1.8; d.z += (S.z - d.z) * dt * 1.8; } } else if (d.s === 0 && !n.moving) { d.back -= dt; if (d.back < 0) d.s = d.full; else continue; } else continue; o.position.set(d.x, 0.12, d.z); o.rotation.set(i, i * 2, 0); o.scale.setScalar(Math.max(0.0001, d.s)); o.updateMatrix(); this.specks.setMatrixAt(i, o.matrix); changed = true; }
+  _sweep(dt, working) {
+    const D = this.drive, n = this.now, o = this.o; let changed = false;
+    for (let i = 0; i < this.dustN; i++) { const d = this.dustAt[i], near = working && Math.hypot(d.x - D.x, d.z - D.z); if (near !== false && near < 1.9 && d.s > 0) { if (near < 1.1) { d.s = 0; d.back = 60 + rnd() * 240; this.full = Math.min(1, (this.full || 0.15) + 0.0006); } else { const k = Math.min(1, dt * 1.8); d.x += (D.x - d.x) * k; d.z += (D.z - d.z) * k; } } else if (d.s === 0 && !n.moving && !working) { d.back -= dt; if (d.back < 0) d.s = d.full; else continue; } else continue; o.position.set(d.x, 0.12, d.z); o.rotation.set(i, i * 2, 0); o.scale.setScalar(Math.max(0.0001, d.s)); o.updateMatrix(); this.specks.setMatrixAt(i, o.matrix); changed = true; }
     if (changed) this.specks.instanceMatrix.needsUpdate = true;
+  }
+  _clean(dt) {
+    const D = this.drive, n = this.now, working = (n.doing === 'cleaning' || n.doing === 'spot') && !this.gone && !this.editing;
+    if (working && D.v > 0.1 && D.leave <= 0) this._stripe();
+    if (!this.paper.visible && !this.editing) this._sweep(dt, working);
   }
 
   _hop(dt, t) {
-    const S = this.sim, n = this.now;
+    if (this.editing || this.paper.visible) return; const S = this.drive, n = this.gone ? { doing: 'ready', docked: true } : this.now;
     for (const b of this.fluffs) {
       if (b.gone > 0) { b.gone -= dt; b.s.visible = b.gone <= 0; if (b.gone <= 0) { [b.x, b.z] = b.home; } continue; }
       const dx = b.x - S.x, dz = b.z - S.z, d = Math.hypot(dx, dz) || 1, scared = n.moving && d < 6.5;
       if (scared && n.doing !== 'homing' && d < 1.9) { b.gone = 25; b.s.visible = false; this.full = Math.min(1, (this.full || 0.15) + 0.1); continue; } // got him
       this._pose(b, scared ? 'scared' : n.doing === 'offline' || (n.docked && this.night) ? 'asleep' : n.doing === 'stuck' ? 'worried' : (t + b.home[0]) % 4.7 < 0.16 ? 'blink' : 'happy');
-      if (b.hop > 0) { b.hop -= dt * 2.6; const nx = b.x + b.vx * dt, nz = b.z + b.vz * dt; if (!this._hits(nx, nz, 0.5)) { b.x = nx; b.z = nz; } b.s.position.set(b.x, 0.06 + Math.max(0, Math.sin(b.hop * PI)) * 0.75, b.z); } else if (scared || (!this.calm && b.pose === 'happy' && Math.random() < dt * 0.22)) { b.hop = 1; const a = scared ? Math.atan2(dx, dz) + (Math.random() - 0.5) : Math.random() * 7, v = scared ? 4.2 : 1.3; b.vx = Math.sin(a) * v; b.vz = Math.cos(a) * v; }
+      if (b.hop > 0) { b.hop -= dt * 2.6; const nx = b.x + b.vx * dt, nz = b.z + b.vz * dt; if (!this.ground.hits(nx, nz, 0.5)) { b.x = nx; b.z = nz; } b.s.position.set(b.x, 0.06 + Math.max(0, Math.sin(b.hop * PI)) * 0.75, b.z); } else if (scared || (!this.calm && b.pose === 'happy' && Math.random() < dt * 0.22)) { b.hop = 1; const a = scared ? Math.atan2(dx, dz) + (Math.random() - 0.5) : Math.random() * 7, v = scared ? 4.2 : 1.3; b.vx = Math.sin(a) * v; b.vz = Math.cos(a) * v; }
     }
   }
 
@@ -279,15 +319,17 @@ export class Stage {
 
   /** Move everything on by dt seconds. */
   step(dt, t) {
-    const S = this.sim, n = this.now, B = this.bot, show = this.part ? SHOW[this.part] : null, ease = this.calm ? 1 : 1 - Math.exp(-dt * 5);
+    const S = this.drive, n = this.now, B = this.bot, show = this.part ? SHOW[this.part] : null, ease = this.calm ? 1 : 1 - Math.exp(-dt * 5);
     this._drive(dt); this._clean(dt); this._hop(dt, t);
     // the pose we hold it in
     const want = { lift: show ? (show.dock ? 0 : 1) : this.mode === 'under' || this.mode === 'inside' ? 1 : 0, flip: show ? show.flip || 0 : this.mode === 'under' ? 1 : 0, open: show ? show.open || 0 : this.mode === 'inside' ? 1 : 0, bin: show ? show.bin || 0 : this.mode === 'inside' ? 0.45 : 0 };
     for (const k in want) this.pose[k] += (want[k] - this.pose[k]) * ease;
     const p = this.pose, bob = this.calm ? 0 : Math.sin(t * 1.3) * 0.05 * p.lift, shake = n.doing === 'stuck' && !this.calm && Math.sin(t * 2.1) > 0.4 ? Math.sin(t * 46) * 0.018 : 0;
-    const onRug = !this.mapped && Math.abs(S.x + 4) < 6.2 && Math.abs(S.z - 2.2) < 3.8 ? 0.09 : 0;
+    const onRug = S.g.onRug(S.x, S.z) ? 0.09 : 0;
     this.up = (this.up || 0) + (onRug - (this.up || 0)) * Math.min(1, dt * 6);
-    this.holder.position.set(S.x + shake, this.up + p.lift * 4.2 + bob, S.z); this.holder.rotation.set(0, S.a * (1 - p.lift) + shake, 0);
+    this.holder.position.set(S.x + shake, this.up + p.lift * 4.2 + bob, S.z); this.holder.rotation.set(0, S.a + turn(S.a, this.face || 0) * p.lift + shake, 0); this.holder.visible = !this.gone || p.lift > 0.15;
+    for (const o of this.kit.values()) if (o.ref.type === 'mark') { const pin = o.g.getObjectByName('pin'); if (pin) { const on = o.ref.id === this.mark; pin.position.y = this.calm ? 0 : Math.abs(Math.sin(t * (on ? 3.2 : 1.2))) * (on ? 1.4 : 0.25); pin.scale.setScalar(on ? 1.35 : 1); } }
+    for (const d of this.shell.doors) { d.open += ((this.shut ? 0 : 1) - d.open) * Math.min(1, dt * 3); d.hinge.rotation.y = d.open * 1.9; }
     B.root.position.y = 0.5 * p.flip; B.root.rotation.set(0, 0, p.flip * PI * 0.94); if (p.flip > 0.01) B.root.position.y += Math.sin(p.flip * PI) * 0.4;
     B.lid.position.set(0, p.open * 1.35, -p.open * 0.9); B.lid.rotation.x = -p.open * 0.5; B.bin.position.z = -p.bin * 1.35;
     B.bumper.position.z = -0.07 * S.bump;
@@ -311,20 +353,29 @@ export class Stage {
   }
 
   _camera(dt, show) {
-    const c = this.cam, S = this.sim, W = show ? show.view : VIEWS[this.mode] || VIEWS.room, k = this.calm ? 1 : 1 - Math.exp(-dt * 3.6), p = this.pose;
-    const wide = clamp((1.35 / Math.max(0.55, this.aspect || 1.35)), 1, 1.6);
-    const th = W[0] + c.off[0], ph = clamp(W[1] + c.off[1], 0.05, 1.42), r = W[2] * c.off[2] * wide * (show ? 1.12 : 1);
-    c.th += (th - c.th) * k; c.ph += (ph - c.ph) * k; c.r += (r - c.r) * k;
-    const at = show && show.dock ? V(HOME.x, 0.6, HOME.z + 1) : V(S.x, 0.45 + p.lift * 4.45, S.z + (show && show.at || 0)); c.at.lerp(at, this.calm ? 1 : 1 - Math.exp(-dt * (p.lift > 0.5 ? 5 : 2.6)));
+    const c = this.cam, S = this.drive, W = show ? show.view : VIEWS[this.mode] || VIEWS.room, k = this.calm ? 1 : 1 - Math.exp(-dt * 3.6), p = this.pose, flat = this.mode === 'edit' || this.mode === 'top';
+    const wide = clamp((1.35 / Math.max(0.55, this.aspect || 1.35)), 1, 1.6), all = !show && W[2] === 0, B = this.bounds = this.bounds || new THREE.Box3();
+    const th = W[0] + (all ? 0 : this.face || 0) + c.off[0], ph = clamp(W[1] + c.off[1], 0.05, 1.42); let r = W[2] * wide * (show ? 1.12 : 1), at;
+    if (all) { // step back until the whole room fits in the part of the picture that isn't covered
+      if (this.paper.visible) { const q = this.reach || { x0: -14, x1: 14, z0: -2, z1: 20 }; B.min.set(q.x0, 0, Math.min(-1.5, q.z0)); B.max.set(q.x1, 1.5, q.z1); } else { B.min.set(-this.spec.w / 20, 0, -this.spec.d / 20); B.max.set(this.spec.w / 20, flat ? 9 : 6, this.spec.d / 20); }
+      const [pr, pb, pt = 0] = this.pad || [0, 0], ty = Math.tan(this.camera.fov * PI / 360), tx = ty * this.camera.aspect; at = B.getCenter(V(0, 0, 0)); if (flat) at.y = 0; r = this._fit(B, at, th, ph, tx * (1 - pr) * 0.95, ty * (1 - pb - pt) * (flat ? 0.88 : 0.95));
+    } else at = show && show.dock ? V(this.dock.root.position.x, 0.6, this.dock.root.position.z).add(V(Math.sin(this.face), 0, Math.cos(this.face))) : V(S.x, 0.45 + p.lift * 4.45, S.z).add(V(Math.sin(this.face || 0), 0, Math.cos(this.face || 0)).multiplyScalar(show && show.at || 0));
+    r *= c.off[2]; c.th += turn(c.th, th) * k; c.ph += (ph - c.ph) * k; c.r += (r - c.r) * k;
+    c.at.lerp(at, this.calm ? 1 : 1 - Math.exp(-dt * (p.lift > 0.5 ? 5 : all ? 4 : 2.6)));
     const s = Math.sin(c.ph); this.camera.position.set(c.at.x + Math.sin(c.th) * s * c.r, c.at.y + Math.cos(c.ph) * c.r, c.at.z + Math.cos(c.th) * s * c.r);
-    if (!this.mapped && p.lift < 0.5) { this.camera.position.x = Math.max(this.camera.position.x, -ROOM.w / 2 + 0.6); this.camera.position.z = Math.max(this.camera.position.z, -ROOM.d / 2 + 0.6); }
-    this.camera.lookAt(c.at);
+    this.camera.lookAt(c.at); this.scene.fog.near = 26 + c.r; this.scene.fog.far = 60 + c.r * 1.4;
+    if (!this.paper.visible) { this._cutaway(this.shell, c.th, c.ph, this.camera.position); this._seeThrough(dt); }
+  }
+  /** Furniture between you and the robot goes see-through. */
+  _seeThrough(dt) {
+    const from = this.camera.position, to = V(this.holder.position.x, this.holder.position.y + 0.6, this.holder.position.z), dir = to.clone().sub(from), far = dir.length(), ray = new THREE.Ray(from, dir.normalize()), hit = V(0, 0, 0), no = this.gone || this.editing;
+    for (const o of this.kit.values()) { if (o.ref.type !== 'thing' || o.ref.flat) continue; const want = !no && o.box && ray.intersectBox(o.box, hit) && hit.distanceTo(from) < far - 0.4 ? 0.2 : 1; if (Math.abs(want - o.fade) < 0.01 && want === 1 && o.fade === 1) continue; o.fade += (want - o.fade) * Math.min(1, dt * 7); if (want === 1 && o.fade > 0.98) o.fade = 1; for (const m of o.g.userData.mats) { m.transparent = o.fade < 1; m.opacity = o.fade; m.depthWrite = o.fade > 0.6; } }
   }
 
   resize() {
-    const el = this.canvas.parentElement, w = Math.max(50, el.clientWidth), h = Math.max(50, el.clientHeight), [pr, pb] = this.pad || [0, 0];
+    const el = this.canvas.parentElement, w = Math.max(50, el.clientWidth), h = Math.max(50, el.clientHeight), [pr, pb, pt = 0] = this.pad || [0, 0];
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); this.renderer.setSize(w, h, false);
-    const vw = w * (1 - pr), vh = h * (1 - pb); this.aspect = vw / vh; this.camera.aspect = w / h;
-    this.camera.setViewOffset(w, h, w * pr / 2, h * pb / 2, w, h); this.camera.fov = 34 * Math.min(1.25, 1 / Math.sqrt(1 - pb * 0.5)); this.camera.updateProjectionMatrix(); this.wake();
+    const vw = w * (1 - pr), vh = h * (1 - pb - pt); this.aspect = vw / vh; this.camera.aspect = w / h;
+    this.camera.setViewOffset(w, h, w * pr / 2, h * (pb - pt) / 2, w, h); this.camera.fov = 34 * Math.min(1.25, 1 / Math.sqrt(1 - pb * 0.5)); this.camera.updateProjectionMatrix(); this.wake();
   }
 }

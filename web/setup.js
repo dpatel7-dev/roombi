@@ -5,8 +5,8 @@ import { h, btn, field, icon } from './ui.js';
 import { encode } from './qr.js';
 
 const go = (A, step, more = {}) => { A.ui.setup = { ...(A.ui.setup || {}), ...more, step, err: '' }; A.draw(); requestAnimationFrame(() => { const s = document.querySelector('.guide .scroll'); if (s) s.scrollTop = 0; }); };
-const TRAIL = [['account', 'Account'], ['wifi', 'Wi-Fi'], ['ready', 'Get ready'], ['find', 'Find it'], ['hold', 'Pair'], ['name', 'Name'], ['phone', 'Phone']];
-const NOW = { account: 0, wifi: 1, app: 1, alone: 1, joining: 1, ready: 2, find: 3, hold: 4, cloud: 4, name: 5, phone: 6 };
+const TRAIL = [['account', 'Account'], ['wifi', 'Wi-Fi'], ['ready', 'Get ready'], ['find', 'Find it'], ['hold', 'Pair'], ['name', 'Name'], ['phone', 'Phone'], ['room', 'Room']];
+const NOW = { account: 0, wifi: 1, app: 1, alone: 1, joining: 1, ready: 2, find: 3, hold: 4, cloud: 4, name: 5, phone: 6, room: 7 };
 
 /** Light up buttons on the 3D robot while a step is about them. */
 function point(A, what, buttons) { const k = JSON.stringify([what, buttons]); if (A.stage && A.pointing !== k) { A.pointing = k; if (what) A.stage.focus(what); else A.stage.view('room'); A.stage.buttons(buttons || []); } }
@@ -26,7 +26,7 @@ export function setupView(A, brand) {
     A.s && A.s.update && A.local && h('p.newer', null, `roombi ${A.s.update} is out. `, h('button.link', { type: 'button', onclick: async () => { if (await A.do('update')) A.toast('Updating. This page reloads by itself in a minute.'); } }, 'Update now')),
     h('div.scroll', { 'data-key': u.step }, u.step === 'wifi' && ['wsl', 'cloud', 'chromebook', 'container'].includes((st.place || {}).kind) ? lost(A, u, { why: st.place.kind }, st.place) : STEPS[u.step](A, u, st), u.err && h('p.err', { role: 'alert' }, u.err)));
 }
-function leave(A) { A.do('pairStop'); A.ui.setup = null; A.pointing = null; A.sig = null; if (A.stage) { A.stage.buttons([]); A.stage.view('room'); } A.draw(); }
+function leave(A) { A.do('pairStop'); A.ui.setup = null; A.pointing = null; A.sig = null; A.roomSig = undefined; if (A.stage) { A.stage.buttons([]); A.stage.view('room'); } A.draw(); }
 const attempt = async (A, u, fn) => { if (u.busy) return; u.busy = true; u.err = ''; A.draw(); try { await fn(); } catch (e) { u.err = e.message; } u.busy = false; A.draw(); };
 const pretend = (A) => h('p.aside', null, 'No Roomba with you? ', h('button.link', { type: 'button', onclick: async () => { if (await A.do('pretend')) leave(A); } }, 'Try roombi with a pretend one'), '.');
 const steps = (...list) => h('ol.steps', null, list.filter(Boolean).map((x) => h('li', null, h('div', null, x))));
@@ -113,7 +113,9 @@ const STEPS = {
     return [h('h1', null, b.online ? 'You\'re connected!' : 'Paired. Connecting now...'), h('div.hello', null, icon('bot', 40), h('div', null, h('b', null, b.features.model.name), h('span', null, b.online ? `Battery ${b.now.battery ?? '...'}%${b.now.docked ? ', on its dock' : ''}` : 'This takes a few seconds'))), field('What\'s its name?', { type: 'text', maxlength: 30, value: u.name, oninput: (e) => { u.name = e.target.value; } }, 'Every Roomba deserves one.'), btn('Next', save, { kind: 'main', disabled: !b.online && !u.skip })];
   },
 
-  phone(A, u) { return [h('h1', null, 'Want it on your phone too?'), h('p', null, 'You can also do this later, in Settings.'), phoneBox(A, u), btn('Finish', () => leave(A), { kind: 'main', icon: 'check' })]; },
+  phone(A, u) { return [h('h1', null, 'Want it on your phone too?'), h('p', null, 'You can also do this later, in Settings.'), phoneBox(A, u), btn('Next', () => (A.s.rooms.length ? leave(A) : go(A, 'room')), { kind: 'main' })]; },
+
+  room: (A) => [h('h1', null, 'Last one: show roombi your room'), h('p', null, A.bot && A.bot.features.position ? 'The living room in the picture is made up. Draw yours, and your Roomba drives around in it.' : 'The living room in the picture is made up. Your Roomba can\'t see, so it can\'t draw yours by itself. You can, in about 2 minutes: how big it is, where the dock and the sofa are, and what to clean.'), btn('Draw my room', () => { leave(A); A.ui.newRoom = true; A.set({ tab: 'rooms' }); }, { kind: 'main', icon: 'plan' }), btn('Maybe later', () => leave(A))],
 };
 /** Nobody answered. Say what was checked, the most likely reason, and what to do about it. */
 function lost(A, u, r, place) {

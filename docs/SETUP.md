@@ -79,11 +79,36 @@ You don't have to press anything on the computer. The page moves on when it work
 **It didn't play a tune?** You let go too early. Try again.
 **It restarted?** You held for 10 seconds or more. Wait a minute, then try again.
 
-## 6. Give it a name. Done!
+## 6. Give it a name
 
-Press **Clean** and watch it go.
+Then press **Clean** and watch it go. Or show roombi your room first (step 7).
 
-## 7. Your phone (if you want)
+## 7. Draw your room (2 minutes)
+
+A 675 can't see. It has no camera and no map: it drives, bumps into things and turns. So you show roombi your room
+once, and the living room in the picture becomes yours.
+
+1. Press **Rooms**. Pick the one that's most like yours.
+2. **Size.** Move the two sliders. No tape measure? Walk along the wall heel to toe: one shoe is about one foot
+   (30 cm). Is a corner missing? Pick that shape.
+3. **Dock and doors.** In the picture, drag the dock and the green arrows to where they really are.
+4. **Furniture.** Tap a thing to add it, then drag it to its place. Push a sofa against a wall and it turns the right
+   way round by itself. The round handle makes things bigger or smaller.
+5. **What to clean.** Mark dirty spots (yellow), and places it should keep out of (red).
+6. Press **Done**.
+
+![Drawing a room from above](img/draw.jpg)
+
+*Red stripes* are floor it can't get to: it needs a gap of about 14 inches (35 cm).
+
+Now press **Start** next to your room. roombi tells you what to do first, like shutting the door, and works out how long
+the room needs. To clean only the dirty spots, change the words in the sentence.
+
+**The robot can't see your red marks.** Put a box or a chair there. roombi reminds you every time.
+
+**Another room?** Press **Draw another room**. If the dock isn't in it, roombi tells you when to carry the robot in.
+
+## 8. Your phone (if you want)
 
 1. In roombi, open **Settings** and press **Let my phone in**.
 2. Point your phone's camera at the square code. Tap the link that pops up.
@@ -120,6 +145,9 @@ hold the two small buttons for 10 seconds to restart it, and put it back.
 
 **My Roomba is an i, j or s model and holding the button doesn't work.** Some of those keep their password with
 iRobot. On the *Hold* page, press **Sign in to iRobot instead**. That goes straight to iRobot once and isn't saved.
+
+**The robot in the picture is somewhere else than the real one.** A 675 can't tell anyone where it is, so the picture
+guesses. What it's doing, the battery, the time and any trouble are real.
 
 **Spot cleaning doesn't start.** iRobot never made spot an official Wi-Fi command. roombi tries it, and if your robot
 ignores it, asks you to press the target button instead.

@@ -1,6 +1,6 @@
 {
   "name": "roombi",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Control your Roomba from your computer and phone: set it up, start and stop it, build cleaning programs, set timetables, and watch what it's doing on a live 3D model. Talks straight to the robot over your home Wi-Fi.",
   "bin": { "roombi": "bin/roombi.js" },
   "scripts": { "test": "node --test" },

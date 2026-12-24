@@ -20,6 +20,7 @@ const HELP = `
   ${bold('roombi')}                 open the app
 
   ${bold('roombi clean')}           start cleaning
+  ${bold('roombi clean')} ${dim('kitchen')}   clean a room you drew
   ${bold('roombi pause')}           pause it, or carry on
   ${bold('roombi stop')}            stop
   ${bold('roombi home')}            send it back to its dock
@@ -208,7 +209,12 @@ async function main(argv) {
     case 'doctor': return doctor();
     case 'account': return account();
     case 'phone': return phone();
-    case 'clean': case 'stop': case 'home': case 'beep': await ensure(); await act(cmd); say({ clean: 'Off it goes.', stop: 'Stopped.', home: 'It\'s on its way home.', beep: 'Listen for the beep.' }[cmd]); return undefined;
+    case 'clean': if (rest.length) {
+      await ensure(); const s = await ask('snapshot', {}), w = rest.join(' ').toLowerCase(), r = s.rooms.find((x) => x.name.toLowerCase() === w) || s.rooms.find((x) => x.name.toLowerCase().includes(w));
+      if (!r) { say(s.rooms.length ? `You haven't drawn a room called "${rest.join(' ')}". You have: ${s.rooms.map((x) => x.name).join(', ')}` : 'Draw the room first: open roombi and press Rooms.'); process.exitCode = 1; return undefined; }
+      await act('cleanRoom', { id: r.id }); const { run } = await ask('snapshot', {}); say(bold(run.ask || run.name)); (run.list || []).forEach((x) => say(`- ${x}`)); if (run.ask) say(`Ready? Type ${bold('roombi answer')}`); return undefined;
+    } // falls through
+    case 'stop': case 'home': case 'beep': await ensure(); await act(cmd); say({ clean: 'Off it goes.', stop: 'Stopped.', home: 'It\'s on its way home.', beep: 'Listen for the beep.' }[cmd]); return undefined;
     case 'dock': return main(['home']); case 'find': return main(['beep']);
     case 'pause': case 'resume': { await ensure(); const s = await ask('snapshot', {}); const r = s.robots.find((x) => x.id === s.picked); const go = r && r.now.doing === 'paused'; await act(go ? 'resume' : 'pause'); say(go ? 'Carrying on.' : 'Paused.'); return undefined; }
     case 'answer': await ensure(); await act('answer'); say('Carrying on.'); return undefined;

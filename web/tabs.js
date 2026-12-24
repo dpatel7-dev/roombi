@@ -1,19 +1,20 @@
 // The six sections in the panel.
 
 import { h, btn, icon, pick, toggle, field, DAYS, clock, when, ago, mins } from './ui.js';
-import { STEP, RULE, VALUES, FIRST, QUICK, sentence, toProgram, stepWords, stepText, rug } from './recipes.js';
+import { STEP, RULE, VALUES, FIRST, QUICK, sentence, mine, toProgram, stepWords, stepText, rug } from './recipes.js';
 import { openSetup, phoneBox } from './setup.js';
 
 const title = (t, sub) => h('header.title', null, h('h2', null, t), sub && h('p', null, sub));
 
 // ── Clean ──
 export function cleanTab(A, b) {
-  const u = A.ui, d = u.draft || (u.draft = { ...FIRST }), s = A.s, busy = !!s.run, off = !b.online;
+  const u = A.ui, s = A.s, busy = !!s.run, off = !b.online; if (u.draft && u.draft.where.startsWith('my:') && !mine(u.draft, s.rooms)) u.draft = null; const d = u.draft || (u.draft = { ...FIRST }), my = mine(d, s.rooms);
+  const start = async () => { if (!my) { A.do('runOnce', { program: toProgram(d, b), robot: b.id }, { say: 'Off it goes.' }); return; } if (await A.do('cleanRoom', { id: my.id, minutes: d.time === 'auto' ? undefined : +d.time.slice(1), robot: b.id })) A.look('whole'); }, keep = async () => { if (!my) { A.ui.tab = 'programs'; A.ui.edit = { ...toProgram(d, b), id: null }; A.draw(); } else if (await A.do('roomProgram', { id: my.id, minutes: d.time === 'auto' ? undefined : +d.time.slice(1) }, { say: `Saved ${my.name}.` })) A.set({ tab: 'programs' }); };
   const same = (q) => Object.entries(q[2]).every(([k, v]) => d[k] === v), last = s.lastRun;
   return [title('What needs cleaning?'),
-    h('div.quick', { role: 'group', 'aria-label': 'Quick picks' }, QUICK.map((q) => h('button', { type: 'button', 'aria-pressed': String(same(q)), onclick: () => { u.draft = { ...FIRST, ...q[2] }; A.draw(); } }, icon(q[1], 19), q[0]))),
-    sentence(d, (x) => { u.draft = x; A.draw(); }, b),
-    h('div.row', null, btn(busy ? 'Something is running' : 'Start', () => A.do('runOnce', { program: toProgram(d, b), robot: b.id }, { say: 'Off it goes.' }), { kind: 'main', icon: 'play', disabled: busy || off || A.ui.busy.runOnce }), btn('Save as a program', () => { A.ui.tab = 'programs'; A.ui.edit = { ...toProgram(d, b), id: null }; A.draw(); })),
+    h('div.quick', { role: 'group', 'aria-label': 'Quick picks' }, [...(s.rooms || []).slice(0, 3).map((r) => [r.name, 'plan', { where: `my:${r.id}`, time: 'auto' }]), ...QUICK.filter((q) => q[2].where !== 'room' || !(s.rooms || []).length)].map((q) => h('button', { type: 'button', 'aria-pressed': String(same(q)), onclick: () => { u.draft = { ...FIRST, ...q[2] }; A.draw(); } }, icon(q[1], 19), q[0]))),
+    sentence(d, (x) => { u.draft = x; A.draw(); }, b, s.rooms),
+    h('div.row', null, btn(busy ? 'Something is running' : 'Start', start, { kind: 'main', icon: 'play', disabled: busy || off || A.ui.busy.runOnce || A.ui.busy.cleanRoom }), btn('Save as a program', keep)),
     last && !busy && h('p.last', { class: last.state }, icon(last.state === 'done' ? 'check' : 'x', 18), last.state === 'done' ? `${last.name} finished ${ago(last.ended)}. ${mins(Math.max(1, last.cleaned))} of cleaning.` : `${last.name} ended ${ago(last.ended)}. ${last.note}`),
     s.next && h('p.last', null, icon('clock', 18), `Next: ${(s.programs.find((p) => p.id === (s.schedules.find((x) => x.id === s.next.id) || {}).program) || {}).name || 'a program'}, ${when(s.next.at)}.`)];
 }

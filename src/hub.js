@@ -10,6 +10,7 @@ const { PretendRobot, PretendLink } = require('./pretend');
 const P = require('./programs');
 const S = require('./schedule');
 const C = require('./care');
+const R = require('./rooms');
 const F = require('./find');
 const Pair = require('./pair');
 const Wifi = require('./wifi');
@@ -19,16 +20,19 @@ const VERSION = require('../package.json').version;
 
 const oops = (m, status = 400) => Object.assign(new Error(m), { status });
 const PRETEND = 'PRETEND675';
+/** The robot counts these for its whole life, so one clean is the difference between before and after. */
+const counters = (s) => { const r = s.bbrun || {}, b = s.bbswitch || {}, out = {}; if (r.nScrubs !== undefined) out.dirt = r.nScrubs; if (b.nBumper !== undefined) out.bumps = b.nBumper; if (r.nCliffsF !== undefined) out.drops = r.nCliffsF + (r.nCliffsR || 0); return out; };
 
 class Hub extends EventEmitter {
   constructor(store, { accounts, minute = 60000, notify = () => {}, service = null, find = F.find, pair = Pair, wifi = Wifi, port, where = place } = {}) {
     super();
     Object.assign(this, { store, accounts, minute, notify, service, _find: find, _pair: pair, _wifi: wifi, robotPort: port, place: where });
-    this.robots = new Map(); this.jobs = new Map(); this.runner = null; this.lastRun = null;
+    this.robots = new Map(); this.jobs = new Map(); this.tails = new Map(); this.at = new Map(store.get('at', [])); this.seen = new Map(); this.runner = null; this.lastRun = null;
     this.setup = { finding: false, found: null, pairing: null, wifi: null };
     this.extra = {}; // the server and the anywhere link add their bits here
     this.settings = { notify: true, phone: false, anywhere: false, relay: '', ...store.get('settings', {}) };
     if (!store.get('programs', null)) store.set('programs', P.STARTERS());
+    for (const [id, keys] of Object.entries(store.get('seen', {}))) this.seen.set(id, new R.Seen(keys));
     for (const cfg of store.get('robots', [])) this._add(cfg);
     this.picked = store.get('picked', null);
     this.ticker = setInterval(() => this._tick(), 20000); this.ticker.unref();
@@ -41,7 +45,7 @@ class Hub extends EventEmitter {
     const bot = new Robot({ port: this.robotPort, ...cfg }, { link });
     bot.on('settings', () => this._saveRobots());
     bot.on('rooms', (c) => this._learnRooms(bot, c));
-    bot.on('change', (what) => { this._watch(bot); this._changed(what); });
+    bot.on('change', (what) => { this._watch(bot); this._track(bot); this._changed(what); });
     this.robots.set(cfg.id, bot);
     bot.start();
     return bot;
@@ -64,12 +68,32 @@ class Hub extends EventEmitter {
     if (added) { bot.cfg.rooms = rooms.slice(-40); this._saveRobots(); }
   }
 
+  // ── the rooms you drew, and which one it's in ──
+  get rooms() { return this.store.get('rooms', []); }
+  room(id) { const r = this.rooms.find((x) => x.id === id); if (!r) throw oops('That room is gone.', 404); return r; }
+  _putRoom(r) { const list = [...this.rooms], i = list.findIndex((x) => x.id === r.id); if (i >= 0) list[i] = r; else { if (list.length >= 20) throw oops('That\'s a lot of rooms. Delete one first.'); list.push(r); } this.store.set('rooms', list); return r; }
+  /** The room with this robot's dock in it. */
+  homeRoom(bot) { const all = this.rooms.filter((r) => r.dock); return all.find((r) => r.dock.robot === bot.id) || all.find((r) => !r.dock.robot || !this.robots.has(r.dock.robot)) || null; }
+  whichRoom(bot) { const r = this.rooms.find((x) => x.id === this.at.get(bot.id)) || this.homeRoom(bot); return r ? r.id : null; }
+  _moved(bot, id) { if (this.at.get(bot.id) === (id || undefined)) return; if (id) this.at.set(bot.id, id); else this.at.delete(bot.id); this.store.set('at', [...this.at]); }
+  /** Robots that know where they are draw their own floor, a little more each time. */
+  _track(bot) {
+    const n = bot.now;
+    if (n.docked && !this._running(bot)) this._moved(bot, null); // back home, wherever it was carried
+    if (!bot.features.position || !n.pose) return;
+    let s = this.seen.get(bot.id); if (!s) this.seen.set(bot.id, s = new R.Seen());
+    if (!n.moving) { s.last = null; if (s.dirty) this._saveSeen(s); return; }
+    if (s.add(n.pose.x, n.pose.y)) { s.dirty = true; if (Date.now() - (s.saved || 0) > 60000) this._saveSeen(s); }
+  }
+  _saveSeen(s) { s.dirty = false; s.saved = Date.now(); this.store.set('seen', Object.fromEntries([...this.seen].map(([id, x]) => [id, [...x.cells]]))); }
+
   // ── history: notice when a clean starts and ends, whoever started it ──
   _watch(bot) {
-    const n = bot.now, t = Date.now();
+    const n = bot.now, t = Date.now(), tail = this.tails.get(bot.id);
     let j = this.jobs.get(bot.id);
+    if (tail && (t > tail.until || j)) this.tails.delete(bot.id); else if (tail) this._noticed(bot, tail); // its counters can come in a little after it's done
     const working = n.doing === 'cleaning' || n.doing === 'spot';
-    if (!j && working) { j = { start: t - n.minutes * 60000, ms: n.minutes * 60000, at: t, stuck: 0, kind: n.doing, by: this.runner && this.runner.now.robot === bot.id ? this.runner.now.name : n.startedBy, battery: n.battery }; this.jobs.set(bot.id, j); }
+    if (!j && working) { j = { start: t - n.minutes * 60000, ms: n.minutes * 60000, at: t, stuck: 0, kind: n.doing, by: this.runner && this.runner.now.robot === bot.id ? this.runner.now.name : n.startedBy, battery: n.battery, base: counters(bot.state), room: this.whichRoom(bot) }; this.jobs.set(bot.id, j); }
     if (!j) return;
     if (j.was) j.ms += t - j.at;
     j.at = t; j.was = working; j.minutes = Math.max(j.minutes || 0, n.minutes);
@@ -79,10 +103,17 @@ class Hub extends EventEmitter {
       this.jobs.delete(bot.id);
       const minutes = Math.round(Math.max(j.ms / 60000, j.minutes || 0));
       const list = this.store.get('history', []);
-      list.push({ robot: bot.id, start: j.start, end: t, minutes, kind: j.kind, by: j.by, stuck: j.stuck, error: j.error || null, home: n.docked, used: j.battery != null && n.battery != null ? Math.max(0, j.battery - n.battery) : null });
+      list.push({ robot: bot.id, start: j.start, end: t, minutes, kind: j.kind, by: j.by, stuck: j.stuck, error: j.error || null, home: n.docked, used: j.battery != null && n.battery != null ? Math.max(0, j.battery - n.battery) : null, room: j.room });
       this.store.set('history', list.slice(-400));
       this.store.set('totals', { ...this.store.get('totals', {}), [bot.id]: ((this.store.get('totals', {}))[bot.id] || 0) + 1 });
+      const more = { base: j.base, start: j.start, until: t + 300000 }; this.tails.set(bot.id, more); this._noticed(bot, more);
     }
+  }
+  /** What the robot itself noticed on that clean: dirtier places, bumps, and edges it backed away from. */
+  _noticed(bot, tail) {
+    const c = counters(bot.state), saw = {}; for (const k in c) if (tail.base[k] !== undefined && c[k] > tail.base[k]) saw[k] = c[k] - tail.base[k];
+    const list = this.store.get('history', []), h = [...list].reverse().find((x) => x.robot === bot.id && x.start === tail.start);
+    if (h && JSON.stringify(saw) !== JSON.stringify(h.saw || {})) { h.saw = saw; this.store.set('history', list); }
   }
   _running(bot) { return this.runner && this.runner.now.state === 'running' && this.runner.now.robot === bot.id; }
 
@@ -123,7 +154,7 @@ class Hub extends EventEmitter {
   _run(bot, program, by) {
     if (this.runner) throw oops(`${this.runner.now.name} is still running. Stop it first.`);
     const r = new P.Runner(bot, program, { by, minute: this.minute });
-    this.runner = r; this.lastRun = null;
+    this.runner = r; this.lastRun = null; this._moved(bot, program.room && this.rooms.some((x) => x.id === program.room) ? program.room : null);
     r.on('change', () => this._changed('detail'));
     r.on('tell', (a, b, c) => this.tell(a, b, c));
     r.run().then((end) => { if (this.runner === r) this.runner = null; this.lastRun = end; this._changed('program'); });
@@ -133,12 +164,13 @@ class Hub extends EventEmitter {
 
   /** What a page needs to draw itself. Nothing secret in here. */
   snapshot() {
-    const robots = [...this.robots.values()].map((b) => ({ ...b.view(), rooms: (b.cfg.rooms || []).map(({ id, name }) => ({ id, name })), care: this.care(b), pets: !!(this.store.get('care', {})[b.id] || {}).pets }));
+    const robots = [...this.robots.values()].map((b) => ({ ...b.view(), rooms: (b.cfg.rooms || []).map(({ id, name }) => ({ id, name })), where: this.whichRoom(b), floor: this.seen.has(b.id) ? this.seen.get(b.id).cells.size : 0, care: this.care(b), pets: !!(this.store.get('care', {})[b.id] || {}).pets }));
     const schedules = this.store.get('schedules', []), nx = S.next(schedules);
     return {
       version: VERSION, computer: os.hostname(), robots, picked: (this.robots.get(this.picked) || this.robots.values().next().value || {}).id || null,
       programs: this.store.get('programs', []).map((p) => ({ ...p, minutes: P.guessMinutes(p) })),
       run: this.runner ? this.runner.now : null, lastRun: this.lastRun,
+      rooms: this.rooms,
       schedules, next: nx ? { at: nx.at.getTime(), id: nx.schedule.id } : null,
       history: this.store.get('history', []).slice(-120), notices: this.store.get('notices', []).slice(-12),
       setup: { finding: this.setup.finding, step: this.setup.step, report: this.setup.report, place: this.place(), found: this.setup.found, pairing: this.setup.pairing, wifi: this.setup.wifi },
@@ -163,7 +195,7 @@ class Hub extends EventEmitter {
   /** Pressing a button by hand means you've taken over, so a running program steps aside. */
   _takeOver(bot, why) { if (this._running(bot)) this.runner.stop(why); }
 
-  close() { clearInterval(this.ticker); clearTimeout(this.soon); if (this.runner) this.runner.stop('roombi was closed.'); if (this.pairStop) this.pairStop.abort(); try { this._saveRobots(); } catch { /* disk gone */ } for (const b of this.robots.values()) b.stop(); if (this.toy) this.toy.end(); }
+  close() { clearInterval(this.ticker); clearTimeout(this.soon); if (this.runner) this.runner.stop('roombi was closed.'); if (this.pairStop) this.pairStop.abort(); try { this._saveRobots(); if ([...this.seen.values()].some((s) => s.dirty)) this._saveSeen({}); } catch { /* disk gone */ } for (const b of this.robots.values()) b.stop(); if (this.toy) this.toy.end(); }
 }
 
 const a = (run, local = false) => ({ run, local });
@@ -243,6 +275,15 @@ const ACTIONS = {
     } catch (e) { this.setup.wifi = { step: 'failed', why: e.message }; throw oops(e.message); }
   }, true),
   pretend: a(function () { if (!this.robots.has(PRETEND)) this._join({ id: PRETEND, pretend: true, name: 'Biscuit', sku: 'R675020', ip: '' }); this.picked = PRETEND; this.store.set('picked', PRETEND); }),
+
+  // your rooms
+  saveRoom: a(function ({ room, robot }) { const r = R.tidy(room || {}); if (r.dock) { if (!r.dock.robot && this.robots.size > 1) r.dock.robot = this.bot(robot).id; for (const o of this.rooms) if (o.id !== r.id && o.dock && (!o.dock.robot || !r.dock.robot || o.dock.robot === r.dock.robot)) this._putRoom({ ...o, dock: null }); } return this._putRoom(r); } /* a dock can only be in one place */),
+  deleteRoom: a(function ({ id }) { this.store.set('rooms', this.rooms.filter((r) => r.id !== id)); const gone = this.store.get('programs', []).filter((p) => p.room === id).map((p) => p.id); if (gone.length) { this.store.set('programs', this.store.get('programs', []).filter((p) => !gone.includes(p.id))); this.store.set('schedules', this.store.get('schedules', []).filter((s) => !gone.includes(s.program))); } }),
+  cleanRoom: a(function ({ id, what, minutes, robot }) { const b = this.bot(robot); this._run(b, P.tidy({ ...R.program(this.room(id), { what, minutes }), id: null }), 'you'); }),
+  roomProgram: a(function ({ id, minutes }) { const p = P.tidy({ ...R.program(this.room(id), { minutes, alone: true }), id: `room-${id}`.slice(0, 40) }), list = this.store.get('programs', []), i = list.findIndex((x) => x.id === p.id); if (i >= 0) list[i] = p; else list.push(p); this.store.set('programs', list); return p; }),
+  stuckAt: a(function ({ id, x, z, robot }) { const b = this.bot(robot), e = b.now.error; return this._putRoom(R.stuckAt(structuredClone(this.room(id)), Number(x) || 0, Number(z) || 0, e ? e.title : null)); }),
+  floor: a(function ({ robot }) { const s = this.seen.get(this.bot(robot).id); return s ? [...s.cells].join(' ') : ''; }),
+  forgetFloor: a(function ({ robot }) { const b = this.bot(robot); this.seen.delete(b.id); this.store.set('seen', Object.fromEntries([...this.seen].map(([k, x]) => [k, [...x.cells]]))); }),
 
   // programs
   saveProgram: a(function ({ program }) { const p = P.tidy(program || {}); const list = this.store.get('programs', []); const i = list.findIndex((x) => x.id === p.id); if (i >= 0) list[i] = p; else { if (list.length >= 60) throw oops('That\'s a lot of programs. Delete one first.'); list.push(p); } this.store.set('programs', list); return p; }),
